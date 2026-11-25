@@ -1,0 +1,551 @@
+/* Monsoon to Plate. Dark, because the subject is a storm and the foreground
+   has to stay readable over a moving background. */
+
+:root {
+  --ink: #e8eef6;
+  --muted: #8b9ab0;
+  --faint: #5e6b7e;
+  --rain: #4fc3f7;
+  --price: #ffb74d;
+  --strong: #5ee6a8;
+  --panel: rgba(10, 15, 24, 0.62);
+  --edge: rgba(255, 255, 255, 0.09);
+  --radius: 14px;
+  --shell: 1120px;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font);
+  color: var(--ink);
+  background: #05070c;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+#bg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+}
+
+/* Keeps body text legible no matter how bright the sky gets.
+   Deliberately light over the hero: the point of the page is that you can see
+   the weather. The headline carries its own shadow instead, which costs the
+   sky nothing. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(130% 90% at 50% 0%, transparent 45%, rgba(5, 7, 12, 0.35) 100%),
+    linear-gradient(100deg, rgba(5, 7, 12, 0.5) 0%, rgba(5, 7, 12, 0.12) 52%,
+                    rgba(5, 7, 12, 0) 100%),
+    linear-gradient(180deg, rgba(5, 7, 12, 0.18) 0%, rgba(5, 7, 12, 0) 34%,
+                    rgba(5, 7, 12, 0.6) 72%, rgba(5, 7, 12, 0.9) 100%);
+}
+
+main {
+  position: relative;
+  z-index: 2;
+  max-width: var(--shell);
+  margin: 0 auto;
+  padding: 0 20px 72px;
+}
+
+.skip {
+  position: fixed;
+  left: 16px;
+  top: -70px;
+  background: var(--ink);
+  color: #05070c;
+  padding: 10px 16px;
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: 600;
+  z-index: 30;
+}
+.skip:focus { top: 16px; }
+
+/* --- top bar --------------------------------------------------------------- */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 22px 0 10px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rain);
+  box-shadow: 0 0 0 4px rgba(79, 195, 247, 0.16);
+}
+
+.bar-meta { display: flex; gap: 8px; }
+
+.chip {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  padding: 4px 11px;
+  text-decoration: none;
+  background: rgba(10, 15, 24, 0.5);
+  white-space: nowrap;
+}
+a.chip:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.25); }
+
+/* --- hero ------------------------------------------------------------------ */
+
+.hero { padding: 7vh 0 5vh; max-width: 760px; }
+
+.eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rain);
+  margin: 0 0 18px;
+}
+
+h1 {
+  font-size: clamp(2rem, 6vw, 3.9rem);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  font-weight: 680;
+  margin: 0 0 22px;
+  text-wrap: balance;
+}
+
+/* Legibility that travels with the text, so the sky can stay bright. */
+.hero h1, .hero .lede, .hero .eyebrow, .hero-note {
+  text-shadow: 0 1px 2px rgba(3, 5, 9, 0.75), 0 6px 34px rgba(3, 5, 9, 0.6);
+}
+
+.accent-price { color: var(--price); }
+
+.lede {
+  font-size: clamp(1rem, 1.6vw, 1.14rem);
+  color: #cdd8e6;
+  margin: 0 0 32px;
+  max-width: 62ch;
+}
+.lede strong { color: var(--ink); font-weight: 620; }
+
+.reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 36px;
+  padding: 20px 24px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.reading-main { display: flex; align-items: baseline; gap: 10px; }
+
+.reading-num {
+  font-size: clamp(2.6rem, 7vw, 4rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--price);
+  font-variant-numeric: tabular-nums;
+}
+
+.reading-unit { font-size: 1rem; color: var(--muted); }
+
+.reading-side {
+  display: flex;
+  gap: 28px;
+  margin: 0;
+  flex-wrap: wrap;
+}
+.reading-side div { margin: 0; }
+.reading-side dt {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 3px;
+}
+.reading-side dd {
+  margin: 0;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  color: var(--muted);
+  font-weight: 600;
+}
+.badge.strong { color: var(--strong); border-color: rgba(94, 230, 168, 0.4); background: rgba(94, 230, 168, 0.1); }
+.badge.weak { color: var(--price); border-color: rgba(255, 183, 77, 0.38); background: rgba(255, 183, 77, 0.1); }
+.badge.noise { color: var(--faint); }
+
+.hero-note {
+  margin: 20px 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+  max-width: 58ch;
+}
+
+/* --- console --------------------------------------------------------------- */
+
+.console {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  scroll-margin-top: 20px;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  min-width: 0;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.picker, .readouts { grid-column: 1 / -1; }
+
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.field { display: flex; flex-direction: column; gap: 7px; flex: 1 1 170px; min-width: 0; }
+.field.grow { flex: 2 1 260px; }
+
+.field label {
+  font-size: 10px;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--faint);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+output#monthOut {
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--rain);
+  font-variant-numeric: tabular-nums;
+}
+
+select { width: 100%; text-overflow: ellipsis; }
+
+select, .play {
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  padding: 9px 12px;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 14px center, right 9px center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+select option { background: #0a0f18; color: var(--ink); }
+select:hover { border-color: rgba(255, 255, 255, 0.24); }
+
+.play {
+  background-image: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 18px;
+  font-weight: 600;
+  min-width: 108px;
+  justify-content: center;
+}
+.play:hover { background: rgba(255, 255, 255, 0.1); }
+
+.play-icon {
+  width: 0;
+  height: 0;
+  border-left: 9px solid var(--rain);
+  border-top: 5.5px solid transparent;
+  border-bottom: 5.5px solid transparent;
+}
+.play[data-playing="true"] .play-icon {
+  width: 9px;
+  height: 11px;
+  border: 0;
+  background: linear-gradient(90deg, var(--rain) 0 3px, transparent 3px 6px, var(--rain) 6px 9px);
+}
+
+:focus-visible {
+  outline: 2px solid var(--rain);
+  outline-offset: 2px;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 26px;
+  background: transparent;
+  cursor: grab;
+  margin: 0;
+}
+input[type="range"]:active { cursor: grabbing; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(79, 195, 247, 0.5), rgba(255, 255, 255, 0.1));
+}
+input[type="range"]::-moz-range-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(79, 195, 247, 0.5), rgba(255, 255, 255, 0.1));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--rain);
+  border: 2px solid #05070c;
+  box-shadow: 0 0 0 4px rgba(79, 195, 247, 0.2);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--rain);
+  border: 2px solid #05070c;
+}
+
+/* --- readouts -------------------------------------------------------------- */
+
+.readouts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+}
+
+.stat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.stat-label {
+  font-size: 10px;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.stat-value {
+  font-size: clamp(1.5rem, 3.4vw, 2.1rem);
+  font-weight: 680;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.stat.rain .stat-value { color: var(--rain); }
+.stat.price .stat-value { color: var(--price); }
+
+.stat-sub { font-size: 0.78rem; color: var(--muted); }
+
+.stat.arrow {
+  align-items: center;
+  color: var(--faint);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  position: relative;
+  padding: 0 8px;
+}
+.stat.arrow::before {
+  content: "";
+  display: block;
+  width: 100%;
+  min-width: 48px;
+  height: 1px;
+  margin-bottom: 7px;
+  background: linear-gradient(90deg, var(--rain), var(--price));
+}
+
+/* --- charts ---------------------------------------------------------------- */
+
+.chart h2 {
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 620;
+  margin: 0 0 14px;
+}
+
+/* The CSS height has to be explicit. surface() writes canvas.height to size the
+   backing store, and without a CSS height that write also changes the layout
+   height, so each redraw would measure a taller element than the last. */
+.chart canvas { width: 100%; display: block; }
+#timeline { height: 150px; }
+#lagcurve { height: 190px; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 16px;
+  margin: 12px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.key {
+  display: inline-block;
+  width: 13px;
+  height: 3px;
+  border-radius: 2px;
+  margin-right: -9px;
+  vertical-align: middle;
+}
+.key.rain { background: var(--rain); }
+.key.price { background: var(--price); }
+.key.band { background: rgba(255, 183, 77, 0.3); height: 11px; width: 11px; border-radius: 3px; }
+
+/* --- method ---------------------------------------------------------------- */
+
+.method { margin-top: 56px; }
+
+.method > h2 {
+  font-size: clamp(1.3rem, 3vw, 1.75rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 22px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+  gap: 14px;
+}
+
+.card {
+  background: rgba(10, 15, 24, 0.5);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+}
+.card h3 {
+  font-size: 0.95rem;
+  margin: 0 0 9px;
+  letter-spacing: -0.01em;
+}
+.card p { margin: 0; font-size: 0.875rem; color: #b9c5d4; }
+
+.sources {
+  margin-top: 36px;
+  padding-top: 24px;
+  border-top: 1px solid var(--edge);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.sources h3 {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin: 0 0 12px;
+}
+.sources p { margin: 0 0 9px; max-width: 78ch; }
+.sources strong { color: #c4cedd; }
+.sources a { color: var(--rain); }
+.fine { font-size: 0.78rem; color: var(--faint); font-family: var(--mono); }
+
+/* --- error ----------------------------------------------------------------- */
+
+.err {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(560px, calc(100vw - 32px));
+  background: #2a1114;
+  border: 1px solid rgba(255, 120, 120, 0.4);
+  color: #ffd9d9;
+  padding: 13px 18px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+}
+.err a { color: #ffb4b4; }
+/* A block rather than a <br>: a line break element gives the screen reader one
+   run-on sentence, "...in Dindigul.Failed to fetch". */
+.err-detail { display: block; opacity: 0.7; margin-top: 3px; }
+
+.loading { opacity: 0.4; transition: opacity 0.2s; }
+
+/* --- responsive ------------------------------------------------------------ */
+
+@media (max-width: 760px) {
+  .console { grid-template-columns: minmax(0, 1fr); }
+  .readouts { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  #timeline { height: 120px; }
+  #lagcurve { height: 170px; }
+  main { padding: 0 16px 56px; }
+  .panel { padding: 16px; }
+  .stat.arrow { flex-direction: row; gap: 10px; justify-content: flex-start; }
+  .stat.arrow::before { width: 40px; min-width: 40px; margin: 0; }
+  .hero { padding: 4vh 0; }
+  .reading { gap: 16px 24px; }
+  .field, .field.grow { flex: 1 1 100%; min-width: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}

@@ -1,0 +1,763 @@
+"""Offline tests. No network: fixtures stand in for HDX and Open-Meteo."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+import db                                    # noqa: E402
+from analysis import lag                     # noqa: E402
+from ingest import weather, wfp              # noqa: E402
+
+WFP_CSV = """date,admin1,admin2,market,market_id,latitude,longitude,category,commodity,commodity_id,unit,priceflag,pricetype,currency,price,usdprice
+#date,#adm1+name,#adm2+name,#loc+market+name,#loc+market+code,#geo+lat,#geo+lon,#item+type,#item+name,#item+code,#item+unit,#item+price+flag,#item+price+type,#currency,#value,#value+usd
+2024-01-15,Delhi,Delhi,Delhi,934,28.67,77.22,vegetables,Onions,52,KG,actual,Retail,INR,"1,250",15.0
+2024-02-15,Delhi,Delhi,Delhi,934,28.67,77.22,vegetables,Onions,52,KG,actual,Retail,INR,30,0.36
+2024-03-15,Delhi,Delhi,Delhi,934,28.67,77.22,vegetables,Onions,52,KG,actual,Retail,INR,NA,
+"""
+
+
+@pytest.fixture
+def conn(tmp_path):
+    return db.connect(tmp_path / "test.db")
+
+
+# --- WFP parsing -----------------------------------------------------------
+
+def test_parse_skips_hxl_tag_row():
+    rows = list(wfp.parse(WFP_CSV))
+    assert all(r["date"].startswith("202") for r in rows)
+    assert "#date" not in [r["date"] for r in rows]
+
+
+def test_parse_strips_thousands_separator():
+    rows = list(wfp.parse(WFP_CSV))
+    assert rows[0]["price"] == 1250.0
+
+
+def test_parse_drops_unpriced_rows():
+    # the NA row carries no price and must not reach the database
+    assert len(list(wfp.parse(WFP_CSV))) == 2
+
+
+def test_parse_keeps_coordinates():
+    row = next(iter(wfp.parse(WFP_CSV)))
+    assert (row["latitude"], row["longitude"]) == (28.67, 77.22)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("1,250", 1250.0), ("₹45", 45.0), ("", None), ("NA", None),
+    ("NR", None), ("-", None), ("0", 0.0), ("12.5", 12.5),
+])
+def test_num_parser(raw, expected):
+    assert wfp._num(raw) == expected
+
+
+def test_load_is_idempotent(conn):
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    assert conn.execute("SELECT COUNT(*) c FROM prices").fetchone()["c"] == 2
+
+
+# --- weather aggregation ---------------------------------------------------
+
+def _full_month(year, month, days, rain, tmax, tmin):
+    """A whole calendar month of daily rows. aggregate() drops short months."""
+    import calendar
+    n = calendar.monthrange(year, month)[1]
+    pad = n - days
+    return ([f"{year}-{month:02d}-{d:02d}" for d in range(1, n + 1)],
+            rain + [0.0] * pad, tmax + [tmax[-1]] * pad, tmin + [tmin[-1]] * pad)
+
+
+def test_aggregate_sums_rain_and_means_temperature():
+    t1, r1, x1, n1 = _full_month(2024, 1, 2, [1.0, 2.5], [20.0, 30.0], [10.0, 12.0])
+    t2, r2, x2, n2 = _full_month(2024, 2, 1, [10.0], [25.0], [15.0])
+    out = weather.aggregate({"time": t1 + t2,
+                             "precipitation_sum": r1 + r2,
+                             "temperature_2m_max": x1 + x2,
+                             "temperature_2m_min": n1 + n2})
+    assert out["2024-01"][0] == 3.5          # summed
+    assert out["2024-01"][1] == pytest.approx(29.68, abs=0.01)   # averaged
+    assert out["2024-02"] == (10.0, 25.0, 15.0)
+
+
+def test_aggregate_tolerates_nulls():
+    days = [f"2024-01-{d:02d}" for d in range(1, 32)]
+    daily = {"time": days,
+             "precipitation_sum": [None, 4.0] + [None] * 29,
+             "temperature_2m_max": [20.0] + [None] * 30,
+             "temperature_2m_min": [None] * 31}
+    out = weather.aggregate(daily)
+    assert out["2024-01"][0] is None     # not every day had a reading
+    assert out["2024-01"][1] == 20.0
+    assert out["2024-01"][2] is None
+
+
+def test_coordinates_ignores_rows_without_geo(conn):
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    conn.execute("INSERT INTO prices (date,market,commodity,unit,pricetype,price) "
+                 "VALUES ('2024-01-15','Nowhere','Rice','KG','Retail',10)")
+    conn.commit()
+    assert len(weather.coordinates(conn)) == 1
+
+
+# --- lag maths -------------------------------------------------------------
+
+def test_pearson_perfect_correlation():
+    assert lag.pearson([1, 2, 3, 4], [2, 4, 6, 8]) == pytest.approx(1.0)
+
+
+def test_pearson_perfect_inverse():
+    assert lag.pearson([1, 2, 3, 4], [8, 6, 4, 2]) == pytest.approx(-1.0)
+
+
+def test_pearson_returns_none_on_flat_series():
+    assert lag.pearson([1, 2, 3], [5, 5, 5]) is None
+
+
+def test_detrend_removes_a_pure_trend():
+    values = [float(i) for i in range(50)]
+    flat = lag.detrend(values)
+    assert max(abs(v) for v in flat) < 1e-9
+
+
+def test_detrend_preserves_a_cycle_on_top_of_a_trend():
+    # inflation + seasonality: the trend must go, the wave must stay
+    import math
+    values = [i * 2 + 10 * math.sin(i / 3) for i in range(60)]
+    flat = lag.detrend(values)
+    assert max(flat) > 5 and min(flat) < -5
+
+
+def test_curve_finds_a_planted_three_month_lag():
+    months = [f"{2000 + i // 12}-{i % 12 + 1:02d}" for i in range(60)]
+    rains = [(i * 37) % 100 for i in range(60)]
+    prices = [0.0] * 3 + [float(r) for r in rains[:-3]]   # price copies rain, 3 late
+    c = lag.curve(months, prices, rains)
+    best = max((x for x in c if x["r"] is not None), key=lambda x: abs(x["r"]))
+    assert best["lag"] == 3
+    assert best["r"] > 0.9
+
+
+def test_curve_reports_none_when_history_is_too_short():
+    months = ["2024-01", "2024-02", "2024-03"]
+    c = lag.curve(months, [1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
+    assert all(x["r"] is None for x in c)
+
+
+def test_build_writes_a_curve_end_to_end(conn):
+    rows = []
+    for i in range(60):
+        y, m = 2000 + i // 12, i % 12 + 1
+        rain = (i * 37) % 100
+        rows.append((y, m, rain))
+    for i, (y, m, rain) in enumerate(rows):
+        price = rows[i - 3][2] if i >= 3 else 0
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+            "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+            (f"{y}-{m:02d}-15", "Delhi", "Delhi", "Onions", "KG", "Retail",
+             28.67, 77.22, float(price)))
+        conn.execute("INSERT OR REPLACE INTO weather VALUES (?,?,?,?,?,?)",
+                     (28.67, 77.22, f"{y}-{m:02d}", float(rain), 30.0, 20.0))
+    conn.commit()
+
+    assert lag.build(conn, verbose=False) == 1
+    row = conn.execute("SELECT * FROM lags").fetchone()
+    assert row["best_lag"] == 3
+    assert len(json.loads(row["curve"])) == lag.MAX_LAG + 1
+
+
+# --- API -------------------------------------------------------------------
+
+def test_health_reports_row_counts(conn, monkeypatch, tmp_path):
+    import app as application
+    monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "test.db")
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    client = application.app.test_client()
+    body = client.get("/health").get_json()
+    assert body["ok"] is True
+    assert body["rows"]["prices"] == 2
+    assert "Open-Meteo" in body["attribution"]["weather"]
+
+
+def test_lag_route_404s_for_unknown_commodity(conn, monkeypatch, tmp_path):
+    import app as application
+    monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "test.db")
+    client = application.app.test_client()
+    assert client.get("/api/lag/Unobtainium").status_code == 404
+
+
+# --- rate limiting (the constraint that actually shapes this project) ------
+
+class _Resp:
+    def __init__(self, status, headers=None):
+        self.status_code, self.headers = status, headers or {}
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        days = [f"2024-01-{d:02d}" for d in range(1, 32)]
+        return {"daily": {"time": days, "precipitation_sum": [1.0] * 31,
+                          "temperature_2m_max": [20.0] * 31,
+                          "temperature_2m_min": [10.0] * 31}}
+
+
+def test_monthly_raises_ratelimited_on_429(monkeypatch):
+    monkeypatch.setattr(weather.requests, "get", lambda *a, **k: _Resp(429))
+    with pytest.raises(weather.RateLimited):
+        weather.monthly(28.6, 77.2, retries=0)
+
+
+def test_monthly_honours_short_retry_after(monkeypatch):
+    calls = {"n": 0}
+
+    def fake_get(*a, **k):
+        calls["n"] += 1
+        return _Resp(429, {"Retry-After": "1"}) if calls["n"] == 1 else _Resp(200)
+
+    monkeypatch.setattr(weather.requests, "get", fake_get)
+    monkeypatch.setattr(weather.time, "sleep", lambda s: None)
+    assert weather.monthly(28.6, 77.2, retries=1)
+    assert calls["n"] == 2
+
+
+def test_monthly_gives_up_on_long_retry_after(monkeypatch):
+    # a multi-hour Retry-After must not be slept through inside a CI job
+    monkeypatch.setattr(weather.requests, "get",
+                        lambda *a, **k: _Resp(429, {"Retry-After": "7200"}))
+    with pytest.raises(weather.RateLimited):
+        weather.monthly(28.6, 77.2, retries=1)
+
+
+def test_backfill_stops_on_ratelimit_and_keeps_earlier_work(conn, monkeypatch):
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    conn.execute("INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+                 "pricetype,latitude,longitude,price) VALUES "
+                 "('2024-01-15','TN','Madurai','Rice','KG','Retail',9.93,78.12,40)")
+    conn.commit()
+    seen = []
+
+    def fake_monthly(lat, lon, **kw):
+        seen.append((lat, lon))
+        if len(seen) > 1:
+            raise weather.RateLimited("429")
+        return {"2024-01": (5.0, 30.0, 20.0)}
+
+    monkeypatch.setattr(weather, "monthly", fake_monthly)
+    monkeypatch.setattr(weather.time, "sleep", lambda s: None)
+    written = weather.backfill(conn, verbose=False)
+    assert written == 1                                  # first coord kept
+    assert len(weather.pending(conn)) == 1               # second still queued
+
+
+def test_pending_shrinks_as_coordinates_are_cached(conn):
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    assert len(weather.pending(conn)) == 1
+    conn.execute("INSERT INTO weather VALUES (28.67,77.22,'2024-01',1.0,30.0,20.0)")
+    conn.commit()
+    assert weather.pending(conn) == []
+
+
+# --- confidence scoring ----------------------------------------------------
+
+@pytest.mark.parametrize("r,n,expected", [
+    (0.73, 30, "weak"),      # the tempting short-series result
+    (0.39, 127, "strong"),
+    (0.10, 127, "noise"),
+    (None, 100, "noise"),
+    (0.99, 10, "noise"),     # too few months to say anything
+])
+def test_confidence_labels(r, n, expected):
+    assert lag.confidence(r, n) == expected
+
+
+# --- regressions -----------------------------------------------------------
+# One test per defect found in the audit. Each of these failed before its fix.
+
+def test_curve_offsets_by_calendar_month_not_array_position():
+    """88 of 118 real series have gaps. Stepping forward by index across a gap
+    compares the wrong months: one Thiruvananthapuram tomato result moved from
+    lag 1 r=+0.42 to lag 7 r=-0.42 once this was corrected."""
+    months, rains, prices = [], [], []
+    rain_at = {}
+    for i in range(72):
+        y, m = 2000 + i // 12, i % 12 + 1
+        rain_at[i] = float((i * 37) % 100)
+    for i in range(72):
+        if 30 <= i < 36:                      # a six month hole, as the data has
+            continue
+        y, m = 2000 + i // 12, i % 12 + 1
+        months.append(f"{y}-{m:02d}")
+        rains.append(rain_at[i])
+        prices.append(rain_at[i - 3] if i >= 3 else 0.0)
+    c = lag.curve(months, prices, rains)
+    best = max((x for x in c if x["r"] is not None), key=lambda x: abs(x["r"]))
+    assert best["lag"] == 3
+    assert best["r"] > 0.9
+
+
+def _mixed_units(conn):
+    for i in range(30):
+        y, m = 2000 + i // 12, i % 12 + 1
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+            "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+            (f"{y}-{m:02d}-15", "Tamil Nadu", "Chennai", "Rice", "KG",
+             "Retail", 13.08, 80.27, 23.0 + (i * 37) % 7))
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+            "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+            (f"{y}-{m:02d}-15", "Tamil Nadu", "Chennai", "Rice", "100 KG",
+             "Wholesale", 13.08, 80.27, 1983.0 + (i * 37) % 7))
+        conn.execute("INSERT OR REPLACE INTO weather VALUES (?,?,?,?,?,?)",
+                     (13.08, 80.27, f"{y}-{m:02d}", float(i), 33.0, 24.0))
+    conn.commit()
+
+
+def test_dominant_series_prefers_retail_in_the_smallest_unit(conn):
+    _mixed_units(conn)
+    assert lag.dominant_series(conn, "Chennai", "Rice") == ("Retail", "KG")
+
+
+def test_series_for_never_averages_across_units(conn):
+    """AVG over both rows returned 834 for Chennai rice - the mean of a retail
+    rupees-per-kilo price and a wholesale rupees-per-quintal one, which is not
+    a price of anything."""
+    _mixed_units(conn)
+    _, prices, _ = lag.series_for(conn, "Chennai", "Rice")
+    assert prices and max(prices) < 30        # not the 834 blended average
+
+
+def test_aggregate_drops_a_part_finished_month():
+    """ERA5 runs about five days behind, so the newest month always arrives
+    short and would look unusually dry."""
+    times, rain, tmax, tmin = [], [], [], []
+    for day in range(1, 32):                            # complete January
+        times.append(f"2024-01-{day:02d}")
+        rain.append(1.0); tmax.append(30.0); tmin.append(20.0)
+    for day in range(1, 10):                            # February cut off early
+        times.append(f"2024-02-{day:02d}")
+        rain.append(1.0); tmax.append(30.0); tmin.append(20.0)
+    out = weather.aggregate({"time": times, "precipitation_sum": rain,
+                             "temperature_2m_max": tmax,
+                             "temperature_2m_min": tmin})
+    assert "2024-01" in out
+    assert "2024-02" not in out
+
+
+def test_build_clears_curves_whose_pair_has_disappeared(conn):
+    conn.execute("INSERT INTO lags (market,commodity,best_lag,best_r,n_months,"
+                 "curve,confidence) VALUES ('Atlantis','Kelp',2,0.9,99,'[]','strong')")
+    conn.commit()
+    _mixed_units(conn)
+    lag.build(conn, verbose=False)
+    assert conn.execute("SELECT COUNT(*) c FROM lags WHERE market='Atlantis'"
+                        ).fetchone()["c"] == 0
+
+
+def test_build_records_which_series_the_curve_describes(conn):
+    _mixed_units(conn)
+    lag.build(conn, verbose=False)
+    row = conn.execute("SELECT pricetype, unit FROM lags WHERE market='Chennai'"
+                       ).fetchone()
+    assert (row["pricetype"], row["unit"]) == ("Retail", "KG")
+
+
+def _client(monkeypatch, tmp_path):
+    import app as application
+    monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "test.db")
+    return application.app.test_client()
+
+
+def test_negative_limit_does_not_dump_the_whole_table(conn, monkeypatch, tmp_path):
+    """min(-1, 5000) is -1, and SQLite reads LIMIT -1 as unlimited: ?limit=-1
+    returned all 216,151 rows in a 28 MB response, a thousand times the default."""
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    body = _client(monkeypatch, tmp_path).get("/api/prices?limit=-1").get_json()
+    assert 0 < len(body) <= 2
+
+
+def test_limit_is_capped_at_the_maximum(conn, monkeypatch, tmp_path):
+    import app as application
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    assert application.MAX_LIMIT == 2000
+    r = _client(monkeypatch, tmp_path).get("/api/prices?limit=999999")
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("query", ["limit=abc", "limit=1.5", "limit=%20"])
+def test_unparseable_limit_is_a_400_not_a_500(conn, monkeypatch, tmp_path, query):
+    r = _client(monkeypatch, tmp_path).get(f"/api/prices?{query}")
+    assert r.status_code == 400
+    assert "whole number" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("query", ["lat=abc&lon=77", "lat=28.6&lon=east"])
+def test_unparseable_coordinates_are_a_400_not_a_500(conn, monkeypatch, tmp_path,
+                                                     query):
+    r = _client(monkeypatch, tmp_path).get(f"/api/weather?{query}")
+    assert r.status_code == 400
+
+
+def test_commodity_names_containing_a_slash_are_reachable(conn, monkeypatch,
+                                                          tmp_path):
+    """'Sugar (jaggery/gur)' 404d on both the raw and the %2F-encoded form,
+    so that commodity had no route at all."""
+    conn.execute("INSERT INTO lags (market,commodity,admin1,best_lag,best_r,"
+                 "n_months,curve,confidence) VALUES "
+                 "('Delhi','Sugar (jaggery/gur)','Delhi',3,0.4,120,'[]','weak')")
+    conn.commit()
+    r = _client(monkeypatch, tmp_path).get("/api/lag/Sugar (jaggery/gur)")
+    assert r.status_code == 200
+    assert r.get_json()["markets"] == 1
+
+
+def test_responses_carry_cors_headers(conn, monkeypatch, tmp_path):
+    r = _client(monkeypatch, tmp_path).get("/health")
+    assert r.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def test_migrate_adds_columns_to_a_database_built_before_them(tmp_path):
+    """The real file is 55 MB and costs a night of rate-limited calls to
+    rebuild, so schema changes have to reach a live copy."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE lags (market TEXT, commodity TEXT, admin1 TEXT,"
+                " latitude REAL, longitude REAL, best_lag INTEGER, best_r REAL,"
+                " n_months INTEGER, curve TEXT, confidence TEXT,"
+                " PRIMARY KEY (market, commodity))")
+    old.commit(); old.close()
+    c = db.connect(path)
+    cols = [r["name"] for r in c.execute("PRAGMA table_info(lags)")]
+    assert cols[-2:] == ["pricetype", "unit"]
+
+
+def test_connection_is_closed_after_each_request(conn, monkeypatch, tmp_path):
+    """Leaving connections to the collector left 18 handles open on a 55 MB
+    file after a few hundred requests."""
+    import os
+    wfp.load(conn, wfp.parse(WFP_CSV))
+    client = _client(monkeypatch, tmp_path)
+
+    target = str(tmp_path / "test.db")
+
+    def handles():
+        out = 0
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                if os.readlink(f"/proc/self/fd/{fd}") == target:
+                    out += 1
+            except OSError:
+                pass
+        return out
+
+    client.get("/api/prices?limit=1")
+    before = handles()
+    for _ in range(40):
+        client.get("/api/prices?limit=1")
+    assert handles() == before
+
+
+def test_missing_database_is_a_503_not_a_500(monkeypatch, tmp_path):
+    import app as application
+    monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "absent.db")
+    r = application.app.test_client().get("/health")
+    assert r.status_code == 503
+    assert r.get_json()["error"] == "database not available"
+
+
+def test_detrend_fits_against_elapsed_months_not_positions():
+    """With a gap in the series those are different lines, and the trend being
+    removed is a trend in time."""
+    times = [0, 1, 2, 3, 20, 21, 22, 23]      # a sixteen month hole
+    values = [float(t) * 3 for t in times]    # perfectly linear in time
+    assert max(abs(v) for v in lag.detrend(values, times)) < 1e-9
+    assert max(abs(v) for v in lag.detrend(values)) > 1.0   # positions: not flat
+
+
+def test_a_month_with_no_rain_readings_is_unknown_not_zero():
+    """Storing it as 0 mm reads as a bone-dry month and goes straight into
+    the correlation."""
+    days = [f"2024-01-{d:02d}" for d in range(1, 32)]
+    out = weather.aggregate({"time": days,
+                             "precipitation_sum": [None] * 31,
+                             "temperature_2m_max": [30.0] * 31,
+                             "temperature_2m_min": [20.0] * 31})
+    assert out["2024-01"][0] is None
+    assert out["2024-01"][1] == 30.0
+
+
+def test_a_complete_month_still_reports_its_total():
+    days = [f"2024-01-{d:02d}" for d in range(1, 32)]
+    out = weather.aggregate({"time": days,
+                             "precipitation_sum": [2.0] * 31,
+                             "temperature_2m_max": [30.0] * 31,
+                             "temperature_2m_min": [20.0] * 31})
+    assert out["2024-01"][0] == 62.0
+
+
+# --- the two routes the front end runs on ----------------------------------
+# /api/markets fills the pickers, /api/series drives the scrubber, the charts
+# and the rain in the background. If either shifts shape the page goes blank.
+
+MONTHS = 24
+UNPRICED = 6          # the rain record starts before the price record
+
+
+def _market(conn, market, state, lat, lon, commodity, *, unit="KG",
+            pricetype="Retail", best_lag=3, best_r=0.5):
+    """One market: cached rain for every month, prices for the later ones."""
+    for i in range(MONTHS):
+        y, m = 2020 + i // 12, i % 12 + 1
+        conn.execute("INSERT OR REPLACE INTO weather VALUES (?,?,?,?,?,?)",
+                     (lat, lon, f"{y}-{m:02d}", float(i * 10), 33.0, 24.0))
+        if i >= UNPRICED:
+            conn.execute(
+                "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+                "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+                (f"{y}-{m:02d}-15", state, market, commodity, unit, pricetype,
+                 lat, lon, 20.0 + i))
+    conn.execute(
+        "INSERT OR REPLACE INTO lags (market,commodity,admin1,latitude,longitude,"
+        "best_lag,best_r,n_months,curve,confidence,pricetype,unit) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (market, commodity, state, lat, lon, best_lag, best_r,
+         MONTHS - UNPRICED, "[]", "strong", pricetype, unit))
+    conn.commit()
+
+
+def test_index_serves_the_page_itself(monkeypatch, tmp_path):
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert 'id="hero"' in body and "app.js" in body
+
+
+def test_index_rewrites_the_preview_image_to_an_absolute_url(monkeypatch,
+                                                             tmp_path):
+    """LinkedIn and Slack fetch og:image without running any JavaScript, and
+    reject a relative path - which is how a share ends up as a blank card."""
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert 'content="/static/og.png"' not in body
+    assert 'content="http://localhost/static/og.png"' in body
+
+
+def test_markets_lists_each_market_once_with_its_own_commodities(
+        conn, monkeypatch, tmp_path):
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Rice", best_r=0.2)
+    _market(conn, "Dindigul", "Tamil Nadu", 10.36, 77.98, "Sugar", best_r=0.3)
+    body = _client(monkeypatch, tmp_path).get("/api/markets").get_json()
+    assert [m["market"] for m in body] == ["Ernakulam", "Dindigul"]   # by top_r
+    assert body[0]["commodities"] == 2
+    assert {s["commodity"] for s in body[1]["series"]} == {"Sugar"}
+
+
+def test_markets_headline_is_the_strongest_curve_in_that_market(
+        conn, monkeypatch, tmp_path):
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Rice", best_r=0.11)
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions", best_r=-0.64)
+    body = _client(monkeypatch, tmp_path).get("/api/markets").get_json()
+    assert body[0]["headline"]["commodity"] == "Onions"      # strongest, not first
+
+
+def test_markets_keeps_two_states_sharing_a_market_name_apart(
+        conn, monkeypatch, tmp_path):
+    """The rows are grouped by market *and* state, so the commodity list has to
+    be looked up the same way. Keyed on the name alone, both rows came back
+    holding both states' commodities."""
+    _market(conn, "Kollam", "Kerala", 8.89, 76.59, "Onions")
+    _market(conn, "Kollam", "Karnataka", 15.35, 75.14, "Rice", best_r=0.3)
+    body = _client(monkeypatch, tmp_path).get("/api/markets").get_json()
+    by_state = {m["state"]: m for m in body}
+    assert {s["commodity"] for s in by_state["Kerala"]["series"]} == {"Onions"}
+    assert {s["commodity"] for s in by_state["Karnataka"]["series"]} == {"Rice"}
+    assert by_state["Karnataka"]["headline"]["commodity"] == "Rice"
+
+
+def test_markets_is_empty_not_an_error_before_the_first_build(
+        conn, monkeypatch, tmp_path):
+    assert _client(monkeypatch, tmp_path).get("/api/markets").get_json() == []
+
+
+def test_series_returns_every_cached_rain_month_not_only_priced_ones(
+        conn, monkeypatch, tmp_path):
+    """The gap between a rain record that starts in 1965 and a price record
+    that starts after 2010 is the honest part of the chart, so the route sends
+    the unpriced months through with a null price rather than dropping them."""
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+    body = _client(monkeypatch, tmp_path).get(
+        "/api/series/Ernakulam/Onions").get_json()
+    assert len(body["months"]) == MONTHS
+    assert [m["price"] for m in body["months"][:UNPRICED]] == [None] * UNPRICED
+    assert body["months"][UNPRICED]["price"] == 26.0
+    assert [m["month"] for m in body["months"]] == sorted(
+        m["month"] for m in body["months"])
+
+
+def test_series_scale_covers_only_the_months_that_have_readings(
+        conn, monkeypatch, tmp_path):
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+    scale = _client(monkeypatch, tmp_path).get(
+        "/api/series/Ernakulam/Onions").get_json()["scale"]
+    assert scale["rain_max"] == (MONTHS - 1) * 10
+    assert scale["price_min"] == 26.0          # not 0 from the unpriced months
+    assert scale["price_max"] == 20.0 + MONTHS - 1
+
+
+def test_series_reads_the_unit_its_curve_was_built_from(
+        conn, monkeypatch, tmp_path):
+    """Retail rupees-per-kilo and wholesale rupees-per-quintal sit in the same
+    table. Averaged together, Chennai rice came out at 834 - a price of nothing."""
+    _market(conn, "Chennai", "Tamil Nadu", 13.08, 80.27, "Rice")
+    for i in range(UNPRICED, MONTHS):          # the same months, wholesale
+        y, m = 2020 + i // 12, i % 12 + 1
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+            "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+            (f"{y}-{m:02d}-15", "Tamil Nadu", "Chennai", "Rice", "100 KG",
+             "Wholesale", 13.08, 80.27, 1983.0 + i))
+    conn.commit()
+    body = _client(monkeypatch, tmp_path).get(
+        "/api/series/Chennai/Rice").get_json()
+    assert body["unit"] == "KG" and body["pricetype"] == "Retail"
+    assert body["scale"]["price_max"] < 100
+
+
+def test_series_reaches_a_commodity_whose_name_contains_a_slash(
+        conn, monkeypatch, tmp_path):
+    _market(conn, "Dindigul", "Tamil Nadu", 10.36, 77.98, "Sugar (jaggery/gur)")
+    r = _client(monkeypatch, tmp_path).get(
+        "/api/series/Dindigul/Sugar (jaggery/gur)")
+    assert r.status_code == 200
+    assert r.get_json()["commodity"] == "Sugar (jaggery/gur)"
+
+
+@pytest.mark.parametrize("path", [
+    "/api/series/Ernakulam/Unobtainium",        # market exists, commodity does not
+    "/api/series/Atlantis/Onions",              # neither does
+])
+def test_series_404s_when_there_is_no_curve(conn, monkeypatch, tmp_path, path):
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+    r = _client(monkeypatch, tmp_path).get(path)
+    assert r.status_code == 404
+    assert "no curve" in r.get_json()["error"]
+
+
+# --- deploying from an empty checkout --------------------------------------
+# The database is 69 MB and is not in git, so everything below is what stands
+# between a fresh clone and a site with data in it.
+
+def _priced(conn, market, state, lat, lon, months, commodity="Onions"):
+    for i in range(months):
+        y, m = 2000 + i // 12, i % 12 + 1
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (date,admin1,market,commodity,unit,"
+            "pricetype,latitude,longitude,price) VALUES (?,?,?,?,?,?,?,?,?)",
+            (f"{y}-{m:02d}-15", state, market, commodity, "KG", "Retail",
+             lat, lon, 20.0 + i))
+    conn.commit()
+
+
+def test_backfill_queue_spreads_across_states_before_it_goes_deep(conn):
+    """Sorted by latitude the backfill walks up from the southern tip, and a
+    month of rate-limited work buys you two states. One per state, round
+    robin, means a month buys you the country."""
+    from ingest import weather as w
+    _priced(conn, "Kochi", "Kerala", 9.98, 76.28, 300)
+    _priced(conn, "Kollam", "Kerala", 8.89, 76.59, 290)
+    _priced(conn, "Madurai", "Tamil Nadu", 9.93, 78.12, 280)
+    _priced(conn, "Delhi", "Delhi", 28.67, 77.22, 270)      # furthest north
+    states = [c["state"] for c in w.coordinates(conn)]
+    assert states[:3] == ["Kerala", "Tamil Nadu", "Delhi"]  # one each, then seconds
+    assert states[3] == "Kerala"
+
+
+def test_backfill_queue_takes_the_longest_history_in_each_state_first(conn):
+    from ingest import weather as w
+    _priced(conn, "Short", "Kerala", 9.0, 76.0, 40)
+    _priced(conn, "Long", "Kerala", 10.0, 76.5, 300)
+    assert [c["months"] for c in w.coordinates(conn)] == [300, 40]
+
+
+def test_seed_round_trips_through_a_gzipped_csv(conn, tmp_path):
+    from ingest import seed
+    conn.execute("INSERT INTO weather VALUES (9.98,76.28,'2024-01',123.4,33.1,24.2)")
+    conn.execute("INSERT INTO weather VALUES (9.98,76.28,'2024-02',NULL,33.0,NULL)")
+    conn.commit()
+    path = tmp_path / "seed.csv.gz"
+    assert seed.export(conn, path, verbose=False) == 2
+
+    import db as database
+    fresh = database.connect(tmp_path / "fresh.db")
+    assert seed.load(fresh, path, verbose=False) == 2
+    rows = fresh.execute("SELECT * FROM weather ORDER BY month").fetchall()
+    assert (rows[0]["rain_mm"], rows[0]["tmax_c"]) == (123.4, 33.1)
+    assert rows[1]["rain_mm"] is None and rows[1]["tmin_c"] is None   # not 0.0
+
+
+def test_seed_never_overwrites_fresher_rows(conn, tmp_path):
+    """The checked-in file is a floor, not the truth. A live database that has
+    caught up past it must not be dragged backwards by a redeploy."""
+    from ingest import seed
+    path = tmp_path / "seed.csv.gz"
+    conn.execute("INSERT INTO weather VALUES (9.98,76.28,'2024-01',100.0,33.0,24.0)")
+    conn.commit()
+    seed.export(conn, path, verbose=False)
+    conn.execute("UPDATE weather SET rain_mm = 999.0")      # a later backfill
+    conn.commit()
+    seed.load(conn, path, verbose=False)
+    assert conn.execute("SELECT rain_mm FROM weather").fetchone()["rain_mm"] == 999.0
+
+
+def test_seed_export_is_byte_identical_when_nothing_changed(conn, tmp_path):
+    """gzip stamps the clock into its header unless told not to, which would
+    make every nightly run look like a change to git."""
+    from ingest import seed
+    conn.execute("INSERT INTO weather VALUES (9.98,76.28,'2024-01',1.0,2.0,3.0)")
+    conn.commit()
+    a, b = tmp_path / "a.gz", tmp_path / "b.gz"
+    seed.export(conn, a, verbose=False)
+    seed.export(conn, b, verbose=False)
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_missing_seed_is_not_an_error(conn, tmp_path):
+    from ingest import seed
+    assert seed.load(conn, tmp_path / "absent.csv.gz", verbose=False) == 0
+
+
+def test_bootstrap_leaves_an_already_built_database_alone(conn, monkeypatch,
+                                                          tmp_path):
+    """Render reruns the build on every deploy. A CSS change must not trigger
+    a 25 MB download."""
+    import bootstrap
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", tmp_path / "test.db")
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+
+    def explode(*a, **k):
+        raise AssertionError("bootstrap went to the network on a warm database")
+
+    monkeypatch.setattr(bootstrap.wfp, "resolve", explode)
+    monkeypatch.setattr(bootstrap.wfp, "fetch", explode)
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+    assert bootstrap.main() == 0
+
+
+def test_bootstrap_fails_loudly_rather_than_serving_an_empty_site(
+        conn, monkeypatch, tmp_path):
+    """A build that produces no curves has to fail, or Render happily puts a
+    site live that answers every route with an empty list."""
+    import bootstrap
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(bootstrap.seed, "load", lambda *a, **k: 0)
+    monkeypatch.setattr(bootstrap.wfp, "resolve",
+                        lambda: ("http://example.invalid/x.csv", "rel"))
+    monkeypatch.setattr(bootstrap.wfp, "fetch", lambda url: iter(()))
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+    assert bootstrap.main() == 1

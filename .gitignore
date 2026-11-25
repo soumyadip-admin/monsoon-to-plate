@@ -1,0 +1,11 @@
+# The database is 71 MB. It stays out of git and `bootstrap.py` rebuilds it at
+# deploy time from data/weather-seed.csv.gz, which *is* committed.
+data/*.db
+data/*.db-journal
+data/*.db-wal
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env

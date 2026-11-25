@@ -1,0 +1,312 @@
+"""Monsoon to Plate - read-only API over the precomputed SQLite database.
+
+Every route reads from local tables. Nothing here calls Open-Meteo or HDX at
+request time: those limits are per IP and shared by all visitors, so live
+calls would take the whole site down under load. Refresh happens in the
+scheduled job, not here.
+"""
+import json
+import sqlite3
+from pathlib import Path
+
+from flask import Flask, Response, g, jsonify, request
+
+import db
+
+app = Flask(__name__, static_folder="web", static_url_path="/static")
+
+ATTRIBUTION = {
+    "prices": "Food prices: WFP via HDX (CC BY-IGO), sourced from the "
+              "Department of Consumer Affairs, Government of India via FAO GIEWS",
+    "weather": "Weather data by Open-Meteo.com (CC BY 4.0), ERA5 reanalysis",
+}
+
+MAX_LIMIT = 2000
+
+
+class BadRequest(Exception):
+    """A query string the caller got wrong, answered with 400 instead of 500."""
+
+
+@app.errorhandler(BadRequest)
+def _bad_request(err):
+    return jsonify({"error": str(err)}), 400
+
+
+@app.errorhandler(sqlite3.OperationalError)
+def _no_database(err):
+    # Free Render instances have no disk, so a missing or half-copied database
+    # is the likeliest production failure. Say so instead of throwing a 500.
+    return jsonify({"error": "database not available", "detail": str(err),
+                    "hint": f"expected at {db.DB_PATH}"}), 503
+
+
+@app.after_request
+def _cors(resp):
+    # The front end is served from a different origin while developing, and
+    # these routes are public read-only data anyway.
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    # Only cache successful data. A cached 400 would outlive the typo that
+    # caused it, and Render polls /health expecting a live answer.
+    if resp.status_code == 200 and request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+    else:
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _conn():
+    """One connection per request, closed on teardown.
+
+    Opening one per call and leaving it to the garbage collector left 18
+    simultaneous handles open on a 55 MB file after a few hundred requests.
+    """
+    if "conn" not in g:
+        g.conn = db.connect(setup=False)
+    return g.conn
+
+
+@app.teardown_appcontext
+def _close(_exc):
+    conn = g.pop("conn", None)
+    if conn is not None:
+        conn.close()
+
+
+def _int_arg(name, default, low, high):
+    """Parse an integer query arg, or 400. Unparsed, this was a 500 and a DoS:
+    ?limit=-1 became `LIMIT -1`, which SQLite reads as unlimited and returned
+    all 216,151 price rows in one 28 MB response."""
+    raw = request.args.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        raise BadRequest(f"{name} must be a whole number, got {raw!r}")
+    return max(low, min(val, high))
+
+
+def _float_arg(name):
+    raw = request.args.get(name)
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        raise BadRequest(f"{name} must be a number, got {raw!r}")
+
+
+@app.get("/")
+def index():
+    """Serve the page, with the link-preview image resolved to an absolute URL.
+
+    LinkedIn, Slack and X all fetch og:image without running any JavaScript,
+    and several of them refuse a relative path outright - which is exactly how
+    you end up with a blank card. The host is only knowable at request time,
+    so the substitution happens here rather than in the file.
+    """
+    page = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8")
+    return Response(page.replace('content="/static/og.png"',
+                                 f'content="{request.url_root}static/og.png"'),
+                    mimetype="text/html")
+
+
+@app.get("/health")
+def health():
+    conn = _conn()
+    counts = {t: conn.execute(f"SELECT COUNT(*) c FROM {t}").fetchone()["c"]
+              for t in ("prices", "weather", "lags")}
+    return jsonify({
+        "ok": True,
+        "rows": counts,
+        "wfp_release": db.get_meta(conn, "wfp_last_modified"),
+        "attribution": ATTRIBUTION,
+    })
+
+
+@app.get("/api/commodities")
+def commodities():
+    conn = _conn()
+    rows = conn.execute("""
+        SELECT commodity, COUNT(*) n, MAX(date) latest
+        FROM prices GROUP BY commodity ORDER BY n DESC
+    """).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.get("/api/states")
+def states():
+    conn = _conn()
+    rows = conn.execute("""
+        SELECT admin1 AS state, COUNT(DISTINCT market) markets, COUNT(*) n
+        FROM prices WHERE admin1 != '' GROUP BY admin1 ORDER BY n DESC
+    """).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.get("/api/prices")
+def prices():
+    conn = _conn()
+    where, args = ["price IS NOT NULL"], []
+    for field, param in (("commodity", "commodity"), ("admin1", "state"),
+                         ("market", "market"), ("pricetype", "pricetype")):
+        val = request.args.get(param)
+        if val:
+            where.append(f"{field} = ?")
+            args.append(val)
+    limit = _int_arg("limit", 200, 1, MAX_LIMIT)
+    rows = conn.execute(
+        f"SELECT date, admin1, market, commodity, unit, pricetype, price, usdprice "
+        f"FROM prices WHERE {' AND '.join(where)} ORDER BY date DESC LIMIT ?",
+        (*args, limit)).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+@app.get("/api/lag/<path:commodity>")
+def lag(commodity):
+    """The headline route: how long rain takes to reach this commodity's price.
+
+    <path:> rather than <string:>, because commodity names contain slashes -
+    'Sugar (jaggery/gur)' was a hard 404 on both the raw and the encoded form.
+    """
+    conn = _conn()
+    state = request.args.get("state")
+    sql = "SELECT * FROM lags WHERE commodity = ?"
+    args = [commodity]
+    if state:
+        sql += " AND admin1 = ?"
+        args.append(state)
+    rows = conn.execute(sql + " ORDER BY ABS(best_r) DESC", args).fetchall()
+    if not rows:
+        return jsonify({"error": f"no lag curve for {commodity!r}"}), 404
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["curve"] = json.loads(d["curve"])
+        out.append(d)
+    lags = [r["best_lag"] for r in rows]
+    return jsonify({
+        "commodity": commodity,
+        "markets": len(out),
+        "median_lag_months": sorted(lags)[len(lags) // 2],
+        "caveat": "Correlation on de-trended monthly data. Not causation.",
+        "results": out,
+        "attribution": ATTRIBUTION,
+    })
+
+
+@app.get("/api/markets")
+def markets():
+    """Markets whose coordinate already has weather cached.
+
+    The front end can only animate a market it has rain for, and the backfill
+    is nightly and rate limited, so this is the authoritative list of what is
+    actually playable today.
+    """
+    conn = _conn()
+    rows = conn.execute("""
+        SELECT l.market, l.admin1 AS state, l.latitude, l.longitude,
+               COUNT(*)                                  AS commodities,
+               SUM(l.confidence != 'noise')              AS signals,
+               MAX(ABS(l.best_r))                        AS top_r
+        FROM lags l
+        GROUP BY l.market, l.admin1, l.latitude, l.longitude
+        ORDER BY top_r DESC
+    """).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        # Matched on market *and* state, to agree with the GROUP BY above. Two
+        # states can hold a market of the same name - there is no Karnataka
+        # Dindigul today, but the price file is refreshed nightly from a source
+        # that keeps adding markets, and on the day one arrives, keying on the
+        # name alone would give both rows the same commodity list.
+        key = (r["market"], r["state"])
+        best = conn.execute(
+            "SELECT commodity, best_lag, best_r, confidence FROM lags "
+            "WHERE market = ? AND admin1 = ? ORDER BY ABS(best_r) DESC LIMIT 1",
+            key).fetchone()
+        d["headline"] = dict(best) if best else None
+        d["series"] = [dict(x) for x in conn.execute(
+            "SELECT commodity, best_lag, best_r, confidence, n_months FROM lags "
+            "WHERE market = ? AND admin1 = ? ORDER BY ABS(best_r) DESC", key)]
+        out.append(d)
+    return jsonify(out)
+
+
+@app.get("/api/series/<market>/<path:commodity>")
+def series(market, commodity):
+    """Rain and price month by month - the pair the timeline animates.
+
+    Every cached weather month is returned, not just the months that have a
+    price. The rain record runs from 1965 and the price record usually starts
+    after 2010; showing the whole thing is the honest version, and the gap is
+    visible rather than hidden.
+    """
+    conn = _conn()
+    curve = conn.execute(
+        "SELECT * FROM lags WHERE market = ? AND commodity = ?",
+        (market, commodity)).fetchone()
+    if curve is None:
+        return jsonify({"error": f"no curve for {commodity!r} in {market!r}"}), 404
+    lat, lon = curve["latitude"], curve["longitude"]
+    # One grouped pass over the market's own rows, then a join. Written as a
+    # correlated subquery this ran 742 times and took 569 ms.
+    rows = conn.execute("""
+        WITH p AS (
+            SELECT substr(date, 1, 7) AS month, AVG(price) AS price
+            FROM prices
+            WHERE market = ? AND commodity = ? AND pricetype = ? AND unit = ?
+              AND price IS NOT NULL
+            GROUP BY month
+        )
+        SELECT w.month, w.rain_mm, w.tmax_c, w.tmin_c, p.price
+        FROM weather w
+        LEFT JOIN p ON p.month = w.month
+        WHERE w.latitude = ? AND w.longitude = ?
+        ORDER BY w.month
+    """, (market, commodity, curve["pricetype"], curve["unit"],
+          lat, lon)).fetchall()
+    months = [{"month": r["month"],
+               "rain": r["rain_mm"],
+               "tmax": r["tmax_c"],
+               "price": round(r["price"], 2) if r["price"] is not None else None}
+              for r in rows]
+    rains = [m["rain"] for m in months if m["rain"] is not None]
+    priced = [m["price"] for m in months if m["price"] is not None]
+    return jsonify({
+        "market": market,
+        "commodity": commodity,
+        "state": curve["admin1"],
+        "latitude": lat,
+        "longitude": lon,
+        "unit": curve["unit"],
+        "pricetype": curve["pricetype"],
+        "lag": {"best_lag": curve["best_lag"], "best_r": curve["best_r"],
+                "confidence": curve["confidence"], "n_months": curve["n_months"],
+                "curve": json.loads(curve["curve"])},
+        "scale": {"rain_max": max(rains) if rains else 0,
+                  "price_min": min(priced) if priced else None,
+                  "price_max": max(priced) if priced else None},
+        "months": months,
+        "caveat": "Correlation on de-trended monthly data. Not causation.",
+        "attribution": ATTRIBUTION,
+    })
+
+
+@app.get("/api/weather")
+def weather():
+    conn = _conn()
+    lat, lon = _float_arg("lat"), _float_arg("lon")
+    if lat is None or lon is None:
+        return jsonify({"error": "lat and lon required"}), 400
+    rows = conn.execute(
+        "SELECT month, rain_mm, tmax_c, tmin_c FROM weather "
+        "WHERE latitude = ROUND(?,2) AND longitude = ROUND(?,2) ORDER BY month",
+        (lat, lon)).fetchall()
+    return jsonify([dict(r) for r in rows])
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000)

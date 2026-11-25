@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monsoon to Plate — how long rain takes to reach a price</title>
+<meta name="description" content="62 years of rainfall at Indian market coordinates, joined to 216,151 food prices. The background is the data: scrub a month and the sky shows the rain that actually fell.">
+<meta name="theme-color" content="#05070c">
+<meta property="og:title" content="Monsoon to Plate — rain falls in June, onions cost more in October">
+<meta property="og:description" content="62 years of ERA5 rainfall joined to 216,151 Indian food prices. Ernakulam onions peak 4 months after the rain, r = +0.42 on 118 months. And the background is the data.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Monsoon to Plate">
+<!-- rewritten to an absolute URL by the / route; scrapers reject a relative one -->
+<meta property="og:image" content="/static/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rain falls in June. Ernakulam's onions cost more in October. A 4-month lag, correlation +0.419 across 118 months, over a monsoon sky.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌧️</text></svg>">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="scrim" aria-hidden="true"></div>
+
+<a class="skip" href="#console">Skip to the data</a>
+
+<main>
+  <header class="bar">
+    <div class="brand">
+      <span class="dot" aria-hidden="true"></span>
+      Monsoon&nbsp;to&nbsp;Plate
+    </div>
+    <div class="bar-meta">
+      <span id="renderMode" class="chip" title="How the background is being drawn">—</span>
+      <a class="chip" href="/health">API</a>
+    </div>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow">Rainfall → food prices · India · 1965–2026</p>
+    <h1 id="hero">Rain falls in June.<br>Ernakulam's onions cost more in&nbsp;<span
+      class="accent-price">October</span>.</h1>
+    <p class="lede">
+      This page joins <strong>62 years of rainfall</strong> measured at the exact coordinate of each
+      Indian market to <strong>216,151 recorded food prices</strong> from those same markets, then
+      measures how many months pass before the rain shows up in the price.
+    </p>
+
+    <div class="reading" id="reading">
+      <div class="reading-main">
+        <span class="reading-num" id="lagNum">—</span>
+        <span class="reading-unit">months</span>
+      </div>
+      <dl class="reading-side">
+        <div><dt>correlation</dt><dd id="lagR">—</dd></div>
+        <div><dt>months of data</dt><dd id="lagN">—</dd></div>
+        <div><dt>confidence</dt><dd id="lagConf"><span class="badge">—</span></dd></div>
+      </dl>
+    </div>
+    <p class="hero-note">
+      The sky behind this page is not decoration. It is drawn from the rainfall record for the
+      month shown below — scrub it and watch a real monsoon arrive.
+    </p>
+  </section>
+
+  <section class="console" id="console">
+    <div class="panel picker">
+      <div class="field">
+        <label for="market">Market</label>
+        <select id="market"></select>
+      </div>
+      <div class="field">
+        <label for="commodity">Commodity</label>
+        <select id="commodity"></select>
+      </div>
+      <div class="field grow">
+        <label for="scrub">
+          Month <output id="monthOut" for="scrub">—</output>
+        </label>
+        <input type="range" id="scrub" min="0" max="0" value="0" step="1"
+               aria-describedby="monthOut">
+      </div>
+      <button id="play" class="play" aria-label="Play the timeline">
+        <span class="play-icon" aria-hidden="true"></span>
+        <span id="playLabel">Play</span>
+      </button>
+    </div>
+
+    <div class="panel readouts">
+      <div class="stat rain">
+        <span class="stat-label">Rain that month</span>
+        <span class="stat-value" id="rainVal">—</span>
+        <span class="stat-sub" id="rainSub">&nbsp;</span>
+      </div>
+      <div class="stat arrow" aria-hidden="true">
+        <span id="arrowLag">—</span>
+      </div>
+      <div class="stat price">
+        <span class="stat-label">Price <span id="priceWhen">later</span></span>
+        <span class="stat-value" id="priceVal">—</span>
+        <span class="stat-sub" id="priceSub">&nbsp;</span>
+      </div>
+    </div>
+
+    <div class="panel chart">
+      <h2>The record, month by month</h2>
+      <canvas id="timeline" height="150" role="img"
+              aria-label="Monthly rainfall and price, drawn together over the whole record."></canvas>
+      <p class="legend">
+        <span class="key rain"></span> rainfall
+        <span class="key price"></span> price
+        <span class="key band"></span> the gap being measured
+      </p>
+    </div>
+
+    <div class="panel chart">
+      <h2>Where the signal actually is</h2>
+      <canvas id="lagcurve" height="190" role="img"
+              aria-label="Correlation between rainfall and price at every offset from zero to eight months."></canvas>
+      <p class="legend" id="curveNote">
+        Correlation at every offset from 0 to 8 months. One clean peak is a finding.
+        A flat row of bars is not.
+      </p>
+    </div>
+  </section>
+
+  <section class="method">
+    <h2>How to read this without fooling yourself</h2>
+    <div class="cards">
+      <div class="card">
+        <h3>Nine offsets are tested</h3>
+        <p>Testing nine lags on one pair means some strong-looking results are luck. Every curve is
+        scored against a 2/√n threshold: <span class="badge strong">strong</span> needs 60+ months
+        and a correlation well clear of it, <span class="badge weak">weak</span> clears it on a
+        short series, <span class="badge noise">noise</span> should not be quoted at all.</p>
+      </div>
+      <div class="card">
+        <h3>Inflation is removed first</h3>
+        <p>Prices are de-trended against elapsed months before correlating, so three decades of
+        inflation cannot manufacture a relationship that is really just two things going up.</p>
+      </div>
+      <div class="card">
+        <h3>One price series per pair</h3>
+        <p>A market can report the same commodity as both retail ₹/kg and wholesale ₹/100 kg.
+        Averaging those gives a number that is not the price of anything, so each curve names the
+        exact series it describes.</p>
+      </div>
+      <div class="card">
+        <h3>This is correlation</h3>
+        <p>Rain is one input among many — fuel, import policy, storage, festivals, and the weather
+        somewhere else entirely. A 4-month lag is a pattern worth investigating, not a forecast and
+        not a cause.</p>
+      </div>
+    </div>
+
+    <div class="sources">
+      <h3>Sources</h3>
+      <p><strong>Food prices</strong> — World Food Programme via HDX (CC&nbsp;BY-IGO), originally the
+      Department of Consumer Affairs, Government of India, Ministry of Consumer Affairs, via
+      FAO&nbsp;GIEWS.</p>
+      <p><strong>Weather</strong> — Weather data by <a href="https://open-meteo.com">Open-Meteo.com</a>
+      (CC&nbsp;BY&nbsp;4.0), ERA5 reanalysis, daily values aggregated to complete calendar months.</p>
+      <p class="fine" id="footerMeta">—</p>
+    </div>
+  </section>
+</main>
+
+<div id="err" class="err" role="alert" hidden></div>
+
+<script type="module" src="/static/js/app.js"></script>
+<noscript>
+  <div class="err" style="display:block">
+    This page animates 62 years of rainfall, so it needs JavaScript. The underlying data is
+    available without it at <a href="/api/markets">/api/markets</a>.
+  </div>
+</noscript>
+</body>
+</html>

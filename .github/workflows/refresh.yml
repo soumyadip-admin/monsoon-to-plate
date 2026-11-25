@@ -1,0 +1,129 @@
+name: refresh
+
+# Two schedules with very different costs, so they are two jobs:
+#
+#   prices  - one 25 MB download, monthly. WFP publishes around the 15th, so
+#             we look on the 20th. Skips entirely if the release is unchanged.
+#
+#   weather - rate limited hard. Open-Meteo weights a 62-year three-variable
+#             request at roughly 480 calls, and the limiter lets about five
+#             through per window. The backfill is therefore resumable and runs
+#             nightly until the 168 coordinates are cached (about a month on
+#             the default batch, or force a larger batch manually). After that
+#             it finds nothing pending and exits in seconds.
+#
+# The weather job commits data/weather-seed.csv.gz back to the repository.
+# That file is the only expensive thing in the project, and keeping it in git
+# rather than only in an Actions cache is what lets a deploy see it: Render
+# can clone the repo, it cannot read our cache. Each push also triggers a
+# redeploy, so coverage reaching the site is automatic.
+#
+# Both jobs end by rebuilding the lag curves, because either input changing
+# invalidates them. They never run at the same time, so they cannot race for
+# the cache.
+
+on:
+  schedule:
+    - cron: '0 6 20 * *'     # prices: monthly, after WFP publishes
+    - cron: '0 2 * * *'      # weather: nightly chip-away at the backfill
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Which half to run'
+        default: 'weather'
+        type: choice
+        options: [weather, prices]
+      coords:
+        description: 'How many coordinates to attempt (weather only)'
+        default: '8'
+
+permissions:
+  contents: write            # the weather job pushes the refreshed seed
+
+jobs:
+  prices:
+    if: github.event.schedule == '0 6 20 * *' || github.event.inputs.job == 'prices'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      # Cache the database between runs so the backfill actually accumulates.
+      # A fresh key each run with a prefix restore is the only way to update
+      # an Actions cache entry; they are immutable once written.
+      - uses: actions/cache@v4
+        with:
+          path: data/monsoon.db
+          key: monsoon-db-${{ github.run_id }}
+          restore-keys: monsoon-db-
+
+      # Rebuilds from the committed seed if the cache was empty or evicted,
+      # so this job never depends on the cache surviving.
+      - name: Ensure a database exists
+        run: python bootstrap.py
+
+      - name: Prices (skips when WFP has published nothing new)
+        run: python ingest/wfp.py
+
+      - name: Rebuild lag curves
+        run: python analysis/lag.py
+
+      - name: Test
+        run: python -m pytest tests/ -q
+
+  weather:
+    if: github.event.schedule == '0 2 * * *' || github.event.inputs.job == 'weather'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - uses: actions/cache@v4
+        with:
+          path: data/monsoon.db
+          key: monsoon-db-${{ github.run_id }}
+          restore-keys: monsoon-db-
+
+      - name: Ensure a database exists
+        run: python bootstrap.py
+
+      - name: Weather (stops cleanly on 429, resumes tomorrow)
+        run: python ingest/weather.py ${{ github.event.inputs.coords || 8 }}
+
+      - name: Rebuild lag curves
+        run: python analysis/lag.py
+
+      - name: Test
+        run: python -m pytest tests/ -q
+
+      - name: Refresh the committed weather seed
+        run: python ingest/seed.py
+
+      # The export is byte-identical when no new coordinate landed, so a night
+      # that got nothing but 429s produces no commit and no redeploy.
+      - name: Commit it if it changed
+        run: |
+          if git diff --quiet -- data/weather-seed.csv.gz; then
+            echo "no new weather, nothing to commit"
+            exit 0
+          fi
+          COORDS=$(python - <<'PY'
+          import sqlite3
+          print(sqlite3.connect("data/monsoon.db").execute(
+              "SELECT COUNT(*) FROM (SELECT DISTINCT latitude,longitude FROM weather)"
+          ).fetchone()[0])
+          PY
+          )
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/weather-seed.csv.gz
+          git commit -m "weather: backfill to ${COORDS} coordinates"
+          git push

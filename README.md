@@ -1,0 +1,318 @@
+# Monsoon to Plate
+
+Rain falls on a field. Months later your grocery bill changes. This measures the gap.
+
+For every Indian market in the UN's food price database, it correlates **rainfall at that
+market's own coordinate** against **the price of each commodity N months later**, and keeps
+the lag where the relationship is strongest.
+
+It exists because `api.data.gov.in` and `agmarknet.gov.in` refuse connections from non-Indian
+IP addresses, which makes them unusable from Render or GitHub Actions. The same Department of
+Consumer Affairs price data is republished by the World Food Programme via FAO GIEWS, on
+infrastructure that answers from anywhere.
+
+## Status
+
+Working end to end. Verified from a US server on 25 Nov 2026, then audited line by line and
+corrected — see [Audit](#audit).
+
+| | |
+|---|---|
+| Price rows | **216,151** (1994-01-15 → 2026-10-15, retail, 170 markets, 32 states, 41 commodities) |
+| Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, 1965 → Oct 2026 |
+| Coordinates cached | 16 of 168 — the rest is a rate-limited backfill, see below |
+| Lag curves | 333 over 17 markets, one per market/commodity pair with ≥ 24 joined months |
+| Front end | one page, no framework, no build step, no dependencies |
+| Tests | 77, offline, `pytest tests/ -q` |
+| Cold deploy | one command, ~40 s, no API key — see [Deploying it](#deploying-it) |
+
+## Quick start
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python bootstrap.py                    # ~40s: seeded weather + one price download
+.venv/bin/gunicorn app:app --bind 0.0.0.0:8000   # the page is at /
+```
+
+That is the whole thing, from an empty clone to a working site. To grow it past the
+16 coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+`.venv/bin/python analysis/lag.py` — see the rate limit below.
+
+`python app.py` also works, but that is Flask's development server. `Procfile` and
+`render.yaml` both use gunicorn.
+
+## Deploying it
+
+The database is 71 MB and deliberately not in git, so a fresh checkout has nothing to serve.
+`bootstrap.py` reassembles it from the two things that travel well:
+
+| Piece | Where it comes from | Cost |
+|---|---|---|
+| Weather | `data/weather-seed.csv.gz`, committed — 11,872 month-rows, 89 KB | instant |
+| Prices | one WFP download via HDX, works from any IP, no key | ~25 s |
+| Lag curves | arithmetic over the two tables above | ~10 s |
+
+Only the weather is checked in, because only the weather is rate-limited. Prices are a free
+global file and the curves are seconds of maths — committing either would be dead weight.
+
+```
+Push to GitHub → Render reads render.yaml → pip install && python bootstrap.py → live
+```
+
+Nothing to upload by hand, no secret to set. `bootstrap.py` is safe to re-run: on a database
+that already has curves it exits in 0.1 s without touching the network, so a CSS-only redeploy
+does not re-download 25 MB. Set `MONSOON_DB_URL` if you would rather it pull a prebuilt
+database from somewhere; leave it unset and it builds one.
+
+The seed loads with `INSERT OR IGNORE`, never `REPLACE` — a running database may hold months
+the committed file predates, and a stale checkout must not overwrite fresher data.
+
+### How coverage grows after launch
+
+The nightly Action backfills a few more coordinates, rebuilds the curves, **re-exports the
+seed and commits it back**. That commit is what makes the new data reach the live site: Render
+redeploys on push, `bootstrap.py` loads the larger seed, and the site has more markets in the
+morning. Without the commit the work would die in an Actions cache.
+
+The export is byte-deterministic (`mtime=0`, empty filename in the gzip header), so a night
+that adds nothing produces no commit and no pointless redeploy.
+
+## The rate limit, which is the real constraint
+
+Open-Meteo does **not** charge one call per request. Anything over 14 days or 10 variables is
+weighted. A 62-year, three-variable pull works out at roughly:
+
+```
+(22,604 days / 14) x (3 variables / 10)  ~=  480 calls
+```
+
+against a budget of 5,000/hour and 10,000/day, **per IP**. Measured in practice: about five
+to six coordinates go through before the limiter starts returning 429.
+
+So the 168-coordinate backfill is a multi-night job, not a single run. This is designed for:
+
+- `backfill()` skips coordinates already cached, so every run resumes where the last stopped
+- a 429 stops the run cleanly instead of hammering the endpoint
+- the scheduled job chips away nightly and exits in seconds once the backlog clears
+- `CHEAP_VARS` fetches rainfall only, roughly 3x cheaper, if that is all you need
+
+**The queue order decides what the site contains for the next month**, not merely what it
+contains eventually. At roughly twenty coordinates a day against 168, sorting by latitude —
+which is what this did first — walks the backfill north from India's southern tip, and a month
+of work buys you Kerala and Tamil Nadu. `coordinates()` instead takes the longest price history
+from each state in turn, round-robin, so the first thirty coordinates span thirty states:
+Mumbai (355 priced months), Chennai (354), Bhopal (344), Delhi (343), Kolkata (340), and on
+down. The map fills out wide and then deepens.
+
+If you ever need the whole thing at once, the Open-Meteo server is AGPL and self-hostable with
+no limits.
+
+**Never call Open-Meteo from a web request.** The limit is per IP, so on Render every visitor
+would share one budget. All routes in `app.py` read precomputed SQLite tables only.
+
+## How much to trust a number
+
+Nine lags are tested per market/commodity pair, so some strong-looking correlations are luck.
+Every curve is scored:
+
+| Label | Meaning |
+|---|---|
+| `strong` | ≥ 60 months of history and r well clear of the 2/√n threshold |
+| `weak` | clears the threshold, but on a short series |
+| `noise` | below the threshold, or under 24 months — do not present it |
+
+Prices are de-trended before correlating, so decades of inflation cannot manufacture a
+correlation. This still does not demonstrate causation, and the UI should not claim it does.
+
+Over the 16 coordinates cached so far, 187 pairs scored `noise`, 126 `weak` and 20 `strong`.
+
+The closest thing here to a real finding is onions. Seventeen markets have an onion curve and
+sixteen of them are **positive**, clustered at lag 0–5. Six clear the `strong` bar on long
+histories and none of them share a price series:
+
+| Market | Lag | r | Joined months |
+|---|---|---|---|
+| Ernakulam | 4 | +0.419 | 118 |
+| T.Puram | 4 | +0.403 | 87 |
+| Kozhikode | 5 | +0.387 | 72 |
+| Thiruchirapalli | 1 | +0.368 | 115 |
+| Dindigul | 1 | +0.349 | 118 |
+| Puducherry | 2 | +0.346 | 121 |
+
+The single market that disagrees is the one that should: **Port Blair**, lag 8, r = −0.432.
+It is an island group 1,300 km offshore that ships its onions in, so the rain falling on Port
+Blair has nothing to do with the crop, and the curve the engine does find sits at the far edge
+of the search window — which is the shape of a fit with nothing underneath it. A negative
+control nobody designed.
+
+Each stored curve records the `pricetype` and `unit` it describes, because a market can report
+the same commodity as both retail ₹/KG and wholesale ₹/100KG and those must never be mixed.
+
+## The page
+
+`/` is a single scrubbable month. Drag the slider — or press play — and the readouts walk
+forward together: rainfall this month on the left, the price it lands on `best_lag` months
+later on the right, with the two charts tracking underneath.
+
+### The background is the data
+
+The sky behind the page is not a stock animation. It is a WebGL fragment shader whose
+rainfall uniform is the actual ERA5 total for the month under the scrubber, at that market's
+own coordinate. Ernakulam runs from a 16 mm January average to 1,247 mm in May 2024, so scrubbing
+the slider takes the frame from a hazy brown dry-season horizon to a near-black overcast with
+three layers of streaking rain, drops running down the glass and lightning behind the cloud
+deck. The animation *is* the chart.
+
+```
+rainfall (mm) -> wetness -> sky palette, cloud opacity, rain density,
+                            droplet count, lightning rate
+```
+
+Intensity maps as `sqrt`, not linearly. Monthly rainfall is wildly skewed, and on a linear map
+ten months of the year look identically dry.
+
+Three renderers, picked at load:
+
+| Tier | When | What you get |
+|---|---|---|
+| `webgl2` | WebGL 2 available and the shader links | Full shader: FBM cloud deck, three rain layers, refracting drops on glass |
+| `canvas` | No WebGL 2, or the shader fails | 2D particle rain over a painted gradient |
+| `static` | No canvas at all, or `prefers-reduced-motion` | The painted gradient, still rainfall-coloured |
+
+The current tier is printed in the page footer. The frame loop also watches its own FPS and
+steps down — droplet layers first, then device pixel ratio — rather than dropping a phone to a
+slideshow.
+
+The drop-on-glass approach (grid cells, a sliding head, a bead trail, refraction by offsetting
+the scene lookup) is the technique BigWings made well known in "Heartfelt" on Shadertoy.
+**This implementation is written from scratch**, because Shadertoy's default licence is
+CC BY-NC-SA and would make this repo non-commercial. No `VANTA.WAVES` either: it is MIT and it
+works, but it is also the single most recognisable template on a portfolio site.
+
+### The rest of it
+
+- **Deep links.** `?market=Ernakulam&commodity=Onions&month=2011-12` restores the exact frame.
+  The URL rewrite is debounced at 500 ms, because playback renders nine months a second and
+  Safari caps `replaceState` at roughly 100 calls per 30 seconds.
+- **The scrubber is bounded to the priced stretch.** Rainfall runs from 1965, prices from about
+  2010. Let the slider roam all 742 months and nine readouts in ten say "no record". The charts
+  still draw the whole record, with the unpriced years dimmed — that gap is the honest part.
+- **Nothing from the database is ever written as HTML.** Market and commodity names come out of
+  SQLite and are appended as text nodes.
+- **Keyboard and screen reader.** Skip link, space bar toggles playback, the scrubber is a real
+  `<input type=range>`, the charts have text alternatives.
+- **No horizontal overflow at 320, 390, 768 or 1440 px**, verified rather than assumed.
+
+Verified headless in Chrome 131 (puppeteer, SwiftShader): every market × every commodity loads
+without error, play/pause holds, deep links resolve, the API-down path shows a readable
+message, console silent, zero page errors, zero failed requests. The same sweep is run against
+a database rebuilt by `bootstrap.py` from an empty checkout, so what is verified is what a
+fresh deploy actually serves.
+
+`web/og.png` is the link-preview card — 1,200 × 630, rendered by screenshotting the real page
+in the same headless Chrome and compressed with `pngquant` to 148 KB. The `/` route rewrites
+`og:image` to an absolute URL at request time, because LinkedIn and Slack fetch it without
+running any JavaScript and reject a relative path.
+
+## Layout
+
+```
+db.py                  schema, migrations, connection
+bootstrap.py           empty checkout -> servable database, run at deploy time
+ingest/wfp.py          UN food prices  -> prices table
+ingest/weather.py      Open-Meteo ERA5 -> weather table
+ingest/seed.py         weather table  <-> data/weather-seed.csv.gz
+analysis/lag.py        correlation engine -> lags table
+app.py                 read-only Flask API, serves the page
+data/weather-seed.csv.gz  the rate-limited table, committed so deploys can rebuild
+web/index.html         the page
+web/css/app.css        all of the styling
+web/js/rain.js         the shader background and its two fallbacks
+web/js/charts.js       timeline and lag-curve canvases
+web/js/app.js          state, fetching, scrubbing, playback
+web/og.png             link-preview card, 1200x630
+tests/test_pipeline.py offline tests, no network
+.github/workflows/     two jobs: monthly prices, nightly weather + seed commit
+Procfile render.yaml   Render deployment
+```
+
+No bundler, no `node_modules`, no npm. Three ES modules served as they are written.
+
+## API
+
+```
+GET /                                        the page
+GET /health
+GET /api/markets                             every playable market, best curve first
+GET /api/series/Ernakulam/Onions             rain and price month by month
+GET /api/commodities
+GET /api/states
+GET /api/prices?commodity=Onions&state=Kerala&pricetype=Retail&limit=100
+GET /api/lag/Onions?state=Kerala
+GET /api/lag/Sugar%20(jaggery/gur)
+GET /api/weather?lat=9.98&lon=76.28
+```
+
+`/api/markets` (11.9 KB, ~3 ms) is what fills the pickers: only markets whose coordinate
+already has weather cached, each with its commodity list and its strongest curve.
+
+`/api/series/<market>/<commodity>` (44 KB, ~10 ms) is everything the page animates — all 742
+cached rain months, the 127 of them that have a price, the full lag curve, and the scales.
+Unknown pairs are a 404. Unpriced months come back with `"price": null` rather than being
+dropped. Written as a CTE plus a `LEFT JOIN`; as a correlated subquery it ran 742 times and
+took 569 ms.
+
+`limit` is clamped to 1–2000. Bad numbers return 400, a missing database returns 503, and
+every response carries `Access-Control-Allow-Origin: *`. Nothing here writes, and nothing here
+reaches the network.
+
+## Audit
+
+A line-by-line pass on 25 Nov 2026 found 19 defects. All are fixed, each with a regression
+test. The four that changed published numbers:
+
+| | Defect | Effect |
+|---|---|---|
+| 1 | Lags stepped forward by array position, not calendar month | 88 of 118 series have gaps, so the wrong months were compared. **63 of 114 curves moved**; Tiruvanantapuram tomatoes went from lag 1 r=+0.42 to lag 7 r=−0.42 |
+| 2 | `AVG(price)` blended units and price types | Chennai rice read **834**, the mean of ₹23.2/KG retail and ₹1,982.6/100KG wholesale. Now one series per pair, retail in the smallest unit |
+| 3 | De-trending fitted against array position | Same gap problem, on the inflation trend being removed |
+| 4 | The newest month was always partial | ERA5 runs ~5 days behind, so the current month looked artificially dry. Short months are dropped |
+
+The rest: `?limit=-1` returned all 216,151 rows in a 28 MB response (SQLite reads `LIMIT -1`
+as unlimited); `?limit=abc` and `?lat=abc` were 500s; `Sugar (jaggery/gur)` had no reachable
+route; stale curves were never deleted on rebuild; a month with no rain readings was stored as
+0 mm rather than unknown; connections leaked 18 handles on a 55 MB file; schema DDL re-ran on
+every request; `/api/commodities` took 139 ms (now 18 ms, via covering indexes); and
+`.gitignore`, `Procfile`, `render.yaml`, `runtime.txt` and `LICENSE` were all missing — a
+`git add .` would have committed the 55 MB database and the virtualenv.
+
+Confirmed safe, no change needed: SQL injection (everything is parameterized), 40 parallel
+requests all 200, no file-descriptor growth over 400 requests.
+
+A second pass over the front end, driven headless rather than by eye, found five more:
+`onmode` was assigned one line after the constructor that already fired it; the FPS downgrade
+undid itself on the next `resize()`; the 2D fallback could never acquire a context once a
+WebGL one existed on the same canvas; a `<select>` with a long option forced 407 px of content
+into a 390 px viewport (`1fr` cannot shrink below its widest item — `minmax(0, 1fr)` can); and
+`/api/markets` looked up each row's commodity list by market name while grouping by market
+*and* state. All five are fixed, the last with a regression test.
+
+A third pass, this time over deployment rather than code, found the one defect that would have
+mattered most: **the project could not actually be deployed.** The 71 MB database is
+gitignored, the scheduled job built it into a GitHub Actions cache that Render cannot read,
+and the environment variable meant to supply it existed only as a comment. A fresh clone would
+have started with an empty database, `/health` would have returned 503, Render would have
+marked the service unhealthy, and the link on the portfolio would have been dead. Fixed by
+`bootstrap.py` plus the committed weather seed, with nine tests covering it — including one
+that asserts a warm database never reaches the network, and one that asserts an unbuildable
+database exits non-zero instead of quietly serving an empty site.
+
+## Attribution — required, not optional
+
+- **Food prices:** WFP via HDX, CC BY-IGO. Originally Department of Consumer Affairs, Government of India, via FAO GIEWS.
+- **Weather:** "Weather data by Open-Meteo.com", CC BY 4.0, ERA5 reanalysis.
+
+`LICENSE` is MIT for the code only; the data keeps its own terms.
+
+Open-Meteo's free tier is **non-commercial**. No ads and no paid plan on top of it without a
+commercial subscription. NASA POWER is public domain if you ever need that freedom for free.

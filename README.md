@@ -86,11 +86,13 @@ discover after announcing a link. Measured:
 
 | | Peak RSS |
 |---|---|
-| `bootstrap.py`, empty clone to a servable database | **169 MB** |
-| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **113 MB** total |
+| `bootstrap.py`, empty clone to a servable database | **161 MB** |
+| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **112 MB** total |
 
-Measured twice, at 16 coordinates and again at 26 — 186 MB then 169 MB to build, 107 MB then
-113 MB to serve. Neither tracks coverage. The build's peak is the 216,151-row WFP parse, which
+Measured three times from a fresh clone, at 16 coordinates and twice at 26 — 186, 169 and
+161 MB to build, 107, 113 and 112 MB to serve. The spread is the parse, not the coverage:
+neither figure tracks how many markets are in the database. The build's peak is the
+216,151-row WFP parse, which
 is a fixed cost: `lag.build` walks one market/commodity pair at a time and never holds the
 set. The server reads precomputed tables and streams nothing large.
 

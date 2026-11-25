@@ -140,13 +140,25 @@ def headline_curve(conn):
                                                r["best_lag"]))
 
 
+def is_plural(commodity):
+    """Does this commodity name take a plural verb?
+
+    "Onions cost more", but "wheat costs more". The head noun is whatever comes
+    before the bracket, so "Lentils (moong)" is plural and "Milk (pasteurized)"
+    is not. web/js/app.js carries the same rule for the page's own headline,
+    and a test pins the two together.
+    """
+    return commodity.split("(")[0].strip().lower().endswith("s")
+
+
 def card_text(conn):
     """(title, description) for the link preview, or None to keep the file's."""
     top = headline_curve(conn)
     if top is None:
         return None
-    direction = "rise" if top["best_r"] > 0 else "fall"
-    months = ("the same month"
+    direction = ("rise" if top["best_r"] > 0 else "fall") \
+        + ("" if is_plural(top["commodity"]) else "s")
+    months = ("in the same month"
               if top["best_lag"] == 0 else
               f"{top['best_lag']} month{'' if top['best_lag'] == 1 else 's'} later")
     n_markets = conn.execute("SELECT COUNT(*) FROM "

@@ -87,10 +87,15 @@ export function drawLagCurve(canvas, curve, bestLag) {
     ctx.fill();
 
     if (isBest) {
-      ctx.fillStyle = PRICE;
+      // Below a deep negative bar there is no room left: the label lands on
+      // top of the lag number under the axis. Put it inside the bar instead,
+      // in ink dark enough to read against the amber.
+      const under = y + 14;
+      const inside = r < 0 && under > h - padB - 4;
+      ctx.fillStyle = inside ? "#141922" : PRICE;
       ctx.font = FONT;
       ctx.fillText(r >= 0 ? `+${r.toFixed(2)}` : r.toFixed(2),
-        cx, y + (r >= 0 ? -12 : 14));
+        cx, r >= 0 ? y - 12 : inside ? y - 11 : under);
     }
     ctx.font = FONT_SM;
     ctx.fillStyle = isBest ? INK : MUTED;

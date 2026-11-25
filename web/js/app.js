@@ -122,16 +122,20 @@ function renderHeadline() {
   // of the database, and nothing from the database should be able to write
   // markup into this page.
   const subject = `${s.market}'s ${s.commodity.toLowerCase()}`;
+  // "Onions cost more", but "wheat costs more". The head noun is whatever is
+  // in front of the bracket, so "Lentils (moong)" is plural and "Milk
+  // (pasteurized)" is not. app.py carries the same rule for the share card.
+  const plural = s.commodity.split("(")[0].trim().toLowerCase().endsWith("s");
   el.hero.replaceChildren();
   if (confidence === "noise") {
     el.hero.append(`Rain falls in ${MONTHS[wettest]}.`, document.createElement("br"),
-      `${subject} does not follow it.`);
+      `${subject} ${plural ? "do" : "does"} not follow it.`);
   } else {
     const month = document.createElement("span");
     month.className = "accent-price";
     month.textContent = MONTHS[(wettest + lag) % 12];
     el.hero.append(`Rain falls in ${MONTHS[wettest]}.`, document.createElement("br"),
-      `${subject} ${r >= 0 ? "cost more" : "cost less"} in `, month, ".");
+      `${subject} cost${plural ? "" : "s"} ${r >= 0 ? "more" : "less"} in `, month, ".");
   }
 
   el.curveNote.textContent = confidence === "noise"

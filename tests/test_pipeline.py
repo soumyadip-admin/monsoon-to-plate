@@ -1060,6 +1060,37 @@ def test_the_card_reads_right_at_lag_zero_and_one(conn):
     assert "the same month" in application.card_text(conn)[0]
 
 
+def test_a_commodity_name_is_plural_or_it_is_not():
+    """"Onions rise", but "wheat rises". The head noun is whatever is in front
+    of the bracket, so the two Lentils entries are plural and the two Oil ones
+    are not."""
+    import app as application
+    for name in ("Onions", "Tomatoes", "Potatoes", "Lentils (moong)", "Chickpeas"):
+        assert application.is_plural(name), name
+    for name in ("Wheat", "Wheat flour", "Rice", "Milk (pasteurized)",
+                 "Sugar (jaggery/gur)", "Oil (groundnut)", "Ghee (vanaspati)",
+                 "Salt (iodised)", "Tea (black)"):
+        assert not application.is_plural(name), name
+
+
+def test_the_card_says_rises_for_a_mass_noun(conn):
+    """The title is the first thing anyone reads of this project, and
+    "Jaipur's wheat rise" reads as a typo in a shop window."""
+    import app as application
+    _market(conn, "Jaipur", "Rajasthan", 26.91, 75.79, "Wheat",
+            best_r=0.22, best_lag=5)
+    title, _ = application.card_text(conn)
+    assert "Jaipur's wheat rises 5 months later" in title
+
+
+def test_the_front_end_pluralises_the_same_way():
+    """The page writes its own headline in the browser and app.py writes the
+    card on the server. Two copies of one rule, so pin them together."""
+    assert 'split("(")[0].trim().toLowerCase().endsWith("s")' in APP_JS
+    assert '`${subject} cost${plural ? "" : "s"} ' in APP_JS
+    assert '`${subject} ${plural ? "do" : "does"} not follow it.`' in APP_JS
+
+
 def test_the_card_ignores_noise(conn):
     """A noise curve is explicitly the thing the UI must not claim."""
     import app as application

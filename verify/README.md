@@ -1,8 +1,8 @@
 # verify
 
-The headless sweep behind every claim in the main README. It is a development
-tool, not part of the site: nothing in `web/` or `app.py` imports it, and the
-offline `pytest` suite does not need it.
+The headless harnesses behind every claim in the main README. They are
+development tools, not part of the site: nothing in `web/` or `app.py` imports
+them, and the offline `pytest` suite does not need them.
 
 ```bash
 # in one terminal, from the repo root
@@ -10,11 +10,15 @@ python bootstrap.py && gunicorn app:app --bind 0.0.0.0:8099
 
 # in another, from here
 npm install
-BASE=http://127.0.0.1:8099 REPO=.. node sweep.mjs
+BASE=http://127.0.0.1:8099 REPO=.. node sweep.mjs     # 60 checks, breadth
+BASE=http://127.0.0.1:8099 node fifteen.mjs           # 255 checks, depth
 ```
 
-It exits non-zero on the first failure and prints every check it ran. What it
-covers, in order:
+Both exit non-zero on failure and print every check they ran.
+
+## sweep.mjs — does anything break?
+
+What it covers, in order:
 
 | | |
 |---|---|
@@ -32,6 +36,33 @@ covers, in order:
 
 Console errors, uncaught page errors and failed network requests are collected
 throughout and asserted empty.
+
+## fifteen.mjs — is what it shows actually true?
+
+Fifteen crop/market pairs, chosen rather than sampled. Between them: the
+wettest market in the set (Shillong, 3,984 mm/yr) and the driest (Jaipur, 285),
+a peak at lag 0 and one at lag 8, a positive curve and a negative one, 318
+months of history and the 24-month minimum, brackets and a slash in commodity
+names, a dot in a market name, and two controls — tea in Chennai, salt in
+Mysore — where a strong rainfall signal would mean the method was lying.
+
+For each pair it opens the deep link, then drives the scrubber to that market's
+driest month and its wettest and checks:
+
+| | |
+|---|---|
+| | the deep link lands on the pair it names |
+| | lag, r, n and confidence on screen are the row in the database |
+| | the headline names this market |
+| | the millimetres on screen are the millimetres in the database, both months |
+| | the sky's wetness is the `sqrt(rain / local record)` the renderer should reach |
+| | the sky is visibly wetter in the wet month than the dry one |
+| | the price quoted is the one `best_lag` months later, not the one beside it |
+| | console silent, nothing thrown, nothing failed |
+
+A screenshot of each pair lands in `verify/shots/`, which is gitignored.
+
+## Run it against a fresh clone
 
 Point `BASE` at a database built by `bootstrap.py` in a **fresh clone**, not at
 your working copy. The defect this catches is the one that matters: a site that

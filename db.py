@@ -83,7 +83,7 @@ def connect(path=None, setup=True):
 def migrate(conn):
     """Add columns that CREATE TABLE IF NOT EXISTS cannot add to a live file.
 
-    The database is 55 MB and takes a night of rate-limited weather calls to
+    The database is tens of megabytes and takes nights of rate-limited calls to
     rebuild, so schema changes have to reach an existing copy rather than
     expecting a fresh one.
     """

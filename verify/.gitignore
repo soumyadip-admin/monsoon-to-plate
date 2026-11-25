@@ -2,3 +2,4 @@
 # file, not a directory, and `node_modules/` would let it be committed.
 node_modules
 shot-*.png
+shots/

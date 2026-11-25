@@ -28,7 +28,7 @@ nightly job runs, so they do not go stale as the backfill grows.
 | Lag curves | 547 over 27 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 90 offline (`pytest tests/ -q`) + 60 headless browser checks (`verify/`) |
+| Tests | 111 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
 | Cold deploy | one command, ~15 s of data work, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -263,17 +263,26 @@ works, but it is also the single most recognisable template on a portfolio site.
   `<input type=range>`, the charts have text alternatives.
 - **No horizontal overflow at 320, 390, 768 or 1440 px**, verified rather than assumed.
 
-Verified headless in Chrome (puppeteer, SwiftShader): **60 checks**, every market × every
-commodity loading without error, play/pause holding, deep links resolving, the API-down path
-showing a readable message, console silent, zero page errors, zero failed requests. The sweep
-is `verify/sweep.mjs` and it is in the repo — it is run against a database rebuilt by
-`bootstrap.py` from a fresh clone, so what is verified is what a deploy actually serves, not
-what works on the machine that built it.
+Verified headless in Chrome (puppeteer, SwiftShader) by two harnesses, both in the repo and
+both run against a database rebuilt by `bootstrap.py` from a fresh clone — so what is
+verified is what a deploy actually serves, not what works on the machine that built it.
 
-`web/og.png` is the link-preview card — 1,200 × 630, rendered by screenshotting the real page
-in the same headless Chrome and compressed with `pngquant` to 148 KB. The `/` route rewrites
-`og:image` to an absolute URL at request time, because LinkedIn and Slack fetch it without
-running any JavaScript and reject a relative path.
+`verify/sweep.mjs` — **60 checks**: every market × every commodity loading without error,
+play/pause holding, deep links resolving, the API-down path showing a readable message,
+console silent, zero page errors, zero failed requests.
+
+`verify/fifteen.mjs` — **255 checks** over fifteen chosen crop/market pairs, from the wettest
+market in the set to the driest, a peak at lag 0 and one at lag 8, the longest history and
+the shortest the analysis will accept, a slash in a commodity name, and two controls where a
+rainfall signal would mean the method was lying. For each pair it drives the scrubber to that
+market's driest month and its wettest and asserts that the figure on screen is the figure in
+the database, that the sky's wetness is the one `sqrt(rain / local record)` implies, and that
+the price quoted is the one `best_lag` months later rather than the one beside it.
+
+`web/og.png` is the link-preview card — 1,200 × 630, rendered by screenshotting
+`verify/card.html` in the same headless Chrome and quantised with ImageMagick to 136 KB. The
+`/` route rewrites `og:image` to an absolute URL at request time, because LinkedIn and Slack
+fetch it without running any JavaScript and reject a relative path.
 
 ## Layout
 
@@ -295,7 +304,9 @@ web/og.png             link-preview card, 1200x630
 tools/coverage.py      rewrites the counts in this README from the database
 tests/test_pipeline.py offline tests, no network
 verify/sweep.mjs       headless browser sweep, 60 checks, dev only
+verify/fifteen.mjs     fifteen crops, driest month vs wettest, 255 checks, dev only
 verify/card.mjs        renders verify/card.html to web/og.png, dev only
+verify/shot.mjs        screenshots the page as a visitor meets it, dev only
 .github/workflows/     two jobs: monthly prices, nightly weather + seed commit
 Procfile render.yaml   Render deployment
 ```
@@ -373,6 +384,17 @@ marked the service unhealthy, and the link on the portfolio would have been dead
 `bootstrap.py` plus the committed weather seed, with nine tests covering it — including one
 that asserts a warm database never reaches the network, and one that asserts an unbuildable
 database exits non-zero instead of quietly serving an empty site.
+
+A fourth pass went crop by crop rather than page by page — `verify/fifteen.mjs`, fifteen
+chosen pairs from the wettest market to the driest — and found three more. The headline and
+the share card both said *"Jaipur's wheat cost more in December"*: the verb was hardcoded
+plural, so every mass noun in the set read as a typo. On a curve peaking below −0.5 the value
+label was drawn under the bar, which is exactly where the lag number under the axis already
+was, so the two printed on top of each other. And a convenience symlink to `node_modules` had
+been committed, because `node_modules/` with a trailing slash matches a directory and a
+symlink is a file — a clone would have pulled a dangling link. All three are fixed; the first
+has three regression tests, including one pinning the browser's copy of the rule to the
+server's.
 
 The same pass, run against a site rebuilt from an empty clone rather than against the
 developer's own database, turned up two more. The page opened on Port Blair, because the

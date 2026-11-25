@@ -1,0 +1,4 @@
+# Everything in requirements.txt, plus what only the tests need. Kept separate
+# so the production build does not ship a test runner.
+-r requirements.txt
+pytest>=8.0

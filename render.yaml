@@ -4,8 +4,9 @@ services:
     runtime: python
     plan: free
     # The database is 69 MB and is not in git, so the build rebuilds it:
-    # the checked-in weather seed plus one free price download, about a
-    # minute. No API key, no secret, nothing to upload by hand.
+    # the checked-in weather seed plus one free price download. About 15
+    # seconds of data work on top of pip install. No API key, no secret,
+    # nothing to upload by hand.
     buildCommand: pip install -r requirements.txt && python bootstrap.py
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60
     healthCheckPath: /health

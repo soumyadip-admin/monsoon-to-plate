@@ -24,13 +24,13 @@ corrected — see [Audit](#audit).
 | Lag curves | 333 over 17 markets, one per market/commodity pair with ≥ 24 joined months |
 | Front end | one page, no framework, no build step, no dependencies |
 | Tests | 81 offline (`pytest tests/ -q`) + 58 headless browser checks (`verify/`) |
-| Cold deploy | one command, ~40 s, no API key — see [Deploying it](#deploying-it) |
+| Cold deploy | one command, ~15 s of data work, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python bootstrap.py                    # ~40s: seeded weather + one price download
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python bootstrap.py                    # ~15s: seeded weather + one price download
 .venv/bin/gunicorn app:app --bind 0.0.0.0:8000   # the page is at /
 ```
 

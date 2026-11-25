@@ -50,7 +50,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
 
       # Cache the database between runs so the backfill actually accumulates.
       # A fresh key each run with a prefix restore is the only way to update
@@ -84,7 +84,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
 
       - uses: actions/cache@v4
         with:

@@ -23,7 +23,7 @@ corrected — see [Audit](#audit).
 | Coordinates cached | 16 of 168 — the rest is a rate-limited backfill, see below |
 | Lag curves | 333 over 17 markets, one per market/commodity pair with ≥ 24 joined months |
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 77, offline, `pytest tests/ -q` |
+| Tests | 81, offline, `pytest tests/ -q` |
 | Cold deploy | one command, ~40 s, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -61,8 +61,13 @@ Push to GitHub → Render reads render.yaml → pip install && python bootstrap.
 
 Nothing to upload by hand, no secret to set. `bootstrap.py` is safe to re-run: on a database
 that already has curves it exits in 0.1 s without touching the network, so a CSS-only redeploy
-does not re-download 25 MB. Set `MONSOON_DB_URL` if you would rather it pull a prebuilt
-database from somewhere; leave it unset and it builds one.
+does not re-download 25 MB.
+
+`MONSOON_DB_URL` makes the build download a prebuilt database instead of reassembling one.
+It is read from the environment but deliberately **not** declared in `render.yaml`, because a
+`sync: false` variable makes Render stop and ask for a value during blueprint creation, and
+the point of that file is that deploying asks for nothing. Add it in the dashboard on the day
+the seed covers all 168 coordinates and the rebuild stops being quick.
 
 The seed loads with `INSERT OR IGNORE`, never `REPLACE` — a running database may hold months
 the committed file predates, and a stale checkout must not overwrite fresher data.
@@ -153,6 +158,15 @@ the same commodity as both retail ₹/KG and wholesale ₹/100KG and those must 
 `/` is a single scrubbable month. Drag the slider — or press play — and the readouts walk
 forward together: rainfall this month on the left, the price it lands on `best_lag` months
 later on the right, with the two charts tracking underneath.
+
+It opens on **Ernakulam onions, lag 4, r = +0.419 over 118 months**, and which market that is
+gets picked rather than hardcoded. Ranking on the size of `r` alone opened the page on Port
+Blair — the negative control above, the one market in the set where the mechanism cannot
+work — under a `STRONG` badge. So the rank is confidence tier first, scaled clear of
+everything else, then `|r|`, then a penalty for a peak sitting on lag 0 or lag 8. A maximum at
+the edge of the search window is not demonstrably a maximum; the real one may lie outside it
+and the engine simply clipped. Port Blair is still in the picker. It is not the first thing a
+visitor sees.
 
 ### The background is the data
 
@@ -306,6 +320,14 @@ marked the service unhealthy, and the link on the portfolio would have been dead
 `bootstrap.py` plus the committed weather seed, with nine tests covering it — including one
 that asserts a warm database never reaches the network, and one that asserts an unbuildable
 database exits non-zero instead of quietly serving an empty site.
+
+The same pass, run against a site rebuilt from an empty clone rather than against the
+developer's own database, turned up two more. The page opened on Port Blair, because the
+ranking looked at the size of `r` and nothing else — fixed above. And the first attempt at
+that fix was itself wrong: a flat 0.5 penalty, against tiers only 1.0 apart and an `|r|` that
+spans exactly 1.0, could drop a `strong` curve below a `weak` one. The test asserting
+"the penalty is a tie-breaker, not a demotion" failed on the first run and the tiers were
+scaled apart.
 
 ## Attribution — required, not optional
 

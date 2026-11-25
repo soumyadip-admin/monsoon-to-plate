@@ -200,11 +200,30 @@ function redrawCharts() {
 
 // --- data --------------------------------------------------------------------
 
+/* Mirrors MAX_LAG in analysis/lag.py. A test asserts the two agree. */
+const MAX_LAG = 8;
+
 /* A result ranks by how much weight it can carry, not by the size of r. A
    weak r = 0.62 on 32 months is a worse thing to open on than a strong
-   r = 0.42 on 118. */
+   r = 0.42 on 118.
+
+   A peak sitting on lag 0 or lag MAX_LAG is docked, because those are the ends
+   of the search window and a maximum at the edge of a range is not
+   demonstrably a maximum: the real one may lie outside and the engine simply
+   clipped to the boundary. Left unpenalised, the page opened on Port Blair
+   onions, lag 8, r = -0.43 - an island group 1,300 km offshore that ships its
+   onions in, which is to say the largest number in the set was the one with
+   the least behind it. It is still in the picker. It is not the first thing a
+   visitor sees.
+
+   The tier is scaled past anything the rest of the expression can reach. At
+   its natural 0/1/2 the gap between tiers is 1.0, which is exactly the range
+   of |r|, so the edge penalty alone was enough to drop a strong curve under a
+   flattering weak one. Evidence first, always; the rest only breaks ties. */
 const rank = (c) =>
-  (c.confidence === "strong" ? 2 : c.confidence === "weak" ? 1 : 0) + Math.abs(c.best_r);
+  ({ strong: 2, weak: 1 }[c.confidence] || 0) * 10
+  + Math.abs(c.best_r)
+  - (c.best_lag === 0 || c.best_lag === MAX_LAG ? 0.5 : 0);
 
 function fillCommodities(market) {
   const m = state.markets.find((x) => x.market === market);

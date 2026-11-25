@@ -12,8 +12,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.6
-      # Optional. Set it to a URL holding a prebuilt monsoon.db and the build
-      # downloads that instead of reassembling one. Only worth it once the
-      # weather seed covers all 168 coordinates and the rebuild gets slow.
-      - key: MONSOON_DB_URL
-        sync: false
+    # MONSOON_DB_URL is deliberately *not* declared here. bootstrap.py reads it
+    # if it is set and downloads a prebuilt database instead of reassembling
+    # one, which is worth doing only once the weather seed covers all 168
+    # coordinates and the rebuild gets slow. Declaring it with `sync: false`
+    # would make Render stop and ask for a value during blueprint creation,
+    # and the whole point of this file is that deploying asks for nothing.
+    # Add it by hand in the dashboard on the day it is needed.

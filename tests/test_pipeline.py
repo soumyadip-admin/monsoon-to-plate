@@ -761,3 +761,56 @@ def test_bootstrap_fails_loudly_rather_than_serving_an_empty_site(
     monkeypatch.setattr(bootstrap.wfp, "fetch", lambda url: iter(()))
     monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
     assert bootstrap.main() == 1
+
+
+# --- what the page opens on ------------------------------------------------
+# A visitor's whole impression is the first market the page picks for them, so
+# that choice is part of the product and gets tested like one.
+
+APP_JS = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
+
+
+def _rank(confidence, best_r, best_lag, max_lag=lag.MAX_LAG):
+    """The ranking in web/js/app.js, rewritten in Python so it can be tested.
+
+    Duplicated logic is a liability, but the alternative is a headless browser
+    in the offline suite, and the thing worth protecting here is the rule, not
+    the two lines that implement it.
+    """
+    tier = {"strong": 2, "weak": 1}.get(confidence, 0)
+    edge = 0.5 if best_lag in (0, max_lag) else 0.0
+    return tier * 10 + abs(best_r) - edge
+
+
+def test_front_end_ranking_matches_the_copy_tested_here():
+    """_rank is a hand translation of the one in app.js, which is worth
+    nothing if the original changes underneath it. MAX_LAG has the same
+    problem: it lives in analysis/lag.py and is copied into the page."""
+    assert f"const MAX_LAG = {lag.MAX_LAG};" in APP_JS
+    assert '{ strong: 2, weak: 1 }[c.confidence] || 0) * 10' in APP_JS
+    assert 'c.best_lag === 0 || c.best_lag === MAX_LAG ? 0.5 : 0' in APP_JS
+
+
+def test_the_page_opens_on_evidence_not_on_the_biggest_r():
+    """r = 0.62 on 32 months is a worse thing to lead with than r = 0.42 on
+    118, and the confidence tier has to outweigh the correlation."""
+    assert _rank("strong", 0.42, 4) > _rank("weak", 0.62, 4)
+    assert _rank("weak", 0.30, 4) > _rank("noise", 0.95, 4)
+
+
+def test_a_peak_at_the_edge_of_the_window_loses_to_an_interior_one():
+    """Port Blair onions peak at lag 8, r = -0.43, on an island that ships its
+    onions in. A maximum at the boundary of the search range is not
+    demonstrably a maximum, so it does not get to be the first thing anyone
+    sees. Ernakulam at lag 4, r = +0.42 over 118 months, does."""
+    port_blair = _rank("strong", -0.432, 8)
+    ernakulam = _rank("strong", 0.419, 4)
+    assert ernakulam > port_blair
+    assert _rank("strong", 0.419, 4) > _rank("strong", 0.419, 0)
+
+
+def test_the_edge_penalty_cannot_demote_a_strong_curve_below_a_weak_one():
+    """The penalty is a tie-breaker inside a tier, not a demotion. A strong
+    curve at the boundary still beats a weak curve in the middle, because
+    n = 105 months of history is worth more than a tidy-looking lag."""
+    assert _rank("strong", 0.20, 8) > _rank("weak", 0.99, 4)

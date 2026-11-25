@@ -72,6 +72,23 @@ the seed covers all 168 coordinates and the rebuild stops being quick.
 The seed loads with `INSERT OR IGNORE`, never `REPLACE` — a running database may hold months
 the committed file predates, and a stale checkout must not overwrite fresher data.
 
+### It fits in the free tier
+
+Render's free plan is 512 MB of RAM, and a build that gets OOM-killed is a bad thing to
+discover after announcing a link. Measured:
+
+| | Peak RSS |
+|---|---|
+| `bootstrap.py`, empty clone to 333 curves | **186 MB** |
+| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **107 MB** total |
+
+Neither grows much with coverage. The build's peak is the 216,151-row WFP parse, which is a
+fixed cost — `lag.build` walks one market/commodity pair at a time and never holds the set.
+The server reads precomputed tables and streams nothing large.
+
+Free services also sleep after 15 minutes idle and take about 50 seconds to wake, which only
+matters on the day you post the link.
+
 ### How coverage grows after launch
 
 The nightly Action backfills a few more coordinates, rebuilds the curves, **re-exports the

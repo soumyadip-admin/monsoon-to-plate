@@ -16,12 +16,17 @@ infrastructure that answers from anywhere.
 Working end to end. Verified from a US server on 25 Nov 2026, then audited line by line and
 corrected — see [Audit](#audit).
 
+The four rows below are rewritten from the database by `tools/coverage.py`, which the
+nightly job runs, so they do not go stale as the backfill grows.
+
 | | |
 |---|---|
-| Price rows | **216,151** (1994-01-15 → 2026-10-15, retail, 170 markets, 32 states, 41 commodities) |
-| Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, 1965 → Oct 2026 |
-| Coordinates cached | 16 of 168 — the rest is a rate-limited backfill, see below |
-| Lag curves | 333 over 17 markets, one per market/commodity pair with ≥ 24 joined months |
+<!-- status:start -->
+| Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
+| Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
+| Coordinates cached | 26 of 168 — the rest is a rate-limited backfill, see below |
+| Lag curves | 547 over 27 markets, one per market/commodity pair with ≥ 24 joined months |
+<!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
 | Tests | 90 offline (`pytest tests/ -q`) + 60 headless browser checks (`verify/`) |
 | Cold deploy | one command, ~15 s of data work, no API key — see [Deploying it](#deploying-it) |
@@ -35,7 +40,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 That is the whole thing, from an empty clone to a working site. To grow it past the
-16 coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+<!-- shipped:start -->26<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
 `.venv/bin/python analysis/lag.py` — see the rate limit below.
 
 `python app.py` also works, but that is Flask's development server. `Procfile` and
@@ -48,7 +53,9 @@ The database is about 70 MB and deliberately not in git, so a fresh checkout has
 
 | Piece | Where it comes from | Cost |
 |---|---|---|
-| Weather | `data/weather-seed.csv.gz`, committed — 11,872 month-rows, 91 KB | instant |
+<!-- seed:start -->
+| Weather | `data/weather-seed.csv.gz`, committed — 19,292 month-rows, 149 KB | instant |
+<!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~25 s |
 | Lag curves | arithmetic over the two tables above | ~10 s |
 
@@ -147,26 +154,40 @@ Every curve is scored:
 Prices are de-trended before correlating, so decades of inflation cannot manufacture a
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
-Over the 16 coordinates cached so far, 187 pairs scored `noise`, 126 `weak` and 20 `strong`.
-
-The closest thing here to a real finding is onions. Seventeen markets have an onion curve and
-sixteen of them are **positive**, clustered at lag 0–5. Six clear the `strong` bar on long
-histories and none of them share a price series:
+<!-- tiers:start -->
+Over the 26 coordinates cached so far, 335 pairs scored `noise`, 159 `weak` and 53 `strong`.
+<!-- tiers:end -->
+<!-- onions:start -->
+The closest thing here to a real finding is onions. 27 markets have an onion curve and 25 of
+them are **positive**. 14 of those clear the `strong` bar, on separate price series, peaking at
+lag 1–5:
 
 | Market | Lag | r | Joined months |
 |---|---|---|---|
+| Bhopal | 3 | +0.454 | 122 |
+| Kolkata | 3 | +0.425 | 120 |
 | Ernakulam | 4 | +0.419 | 118 |
 | T.Puram | 4 | +0.403 | 87 |
+| Mumbai | 4 | +0.402 | 279 |
+| Bengaluru | 3 | +0.395 | 120 |
 | Kozhikode | 5 | +0.387 | 72 |
+| Shillong | 4 | +0.384 | 118 |
 | Thiruchirapalli | 1 | +0.368 | 115 |
+| Hyderabad | 3 | +0.367 | 120 |
 | Dindigul | 1 | +0.349 | 118 |
 | Puducherry | 2 | +0.346 | 121 |
+| Chennai | 1 | +0.335 | 282 |
+| Delhi | 3 | +0.272 | 280 |
 
-The single market that disagrees is the one that should: **Port Blair**, lag 8, r = −0.432.
-It is an island group 1,300 km offshore that ships its onions in, so the rain falling on Port
-Blair has nothing to do with the crop, and the curve the engine does find sits at the far edge
-of the search window — which is the shape of a fit with nothing underneath it. A negative
-control nobody designed.
+2 strong onion curves run the other way: **Bhubaneshwar** (lag 8, r = −0.391), **Port Blair**
+(lag 8, r = −0.432). Both sit at the edge of the 8-month search window, which is the shape of a
+fit with nothing underneath it: the engine had nowhere further to look and stopped there.
+<!-- onions:end -->
+
+Port Blair is a negative control nobody designed: an island group 1,300 km offshore that ships
+its onions in, so rain falling on Port Blair has nothing to do with the crop that sets the
+price. The engine does not know that and still gets it right, because the only curve it can
+find there is a boundary fit.
 
 Each stored curve records the `pricetype` and `unit` it describes, because a market can report
 the same commodity as both retail ₹/KG and wholesale ₹/100KG and those must never be mixed.
@@ -264,6 +285,7 @@ web/js/rain.js         the shader background and its two fallbacks
 web/js/charts.js       timeline and lag-curve canvases
 web/js/app.js          state, fetching, scrubbing, playback
 web/og.png             link-preview card, 1200x630
+tools/coverage.py      rewrites the counts in this README from the database
 tests/test_pipeline.py offline tests, no network
 verify/sweep.mjs       headless browser sweep, 60 checks, dev only
 .github/workflows/     two jobs: monthly prices, nightly weather + seed commit

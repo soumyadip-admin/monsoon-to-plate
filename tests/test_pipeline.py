@@ -927,3 +927,101 @@ def test_the_edge_penalty_cannot_demote_a_strong_curve_below_a_weak_one():
     curve at the boundary still beats a weak curve in the middle, because
     n = 105 months of history is worth more than a tidy-looking lag."""
     assert _rank("strong", 0.20, 8) > _rank("weak", 0.99, 4)
+
+
+# --- keeping the README's numbers honest -----------------------------------
+# Every figure in the README moves when the nightly backfill runs. Left to a
+# human they would be wrong by the second night, so tools/coverage.py rewrites
+# them from the database and the job commits the result.
+
+def _readme_skeleton():
+    """The marker pairs coverage.py fills, and nothing else."""
+    return ("# Monsoon to Plate\n\n"
+            "<!-- status:start -->\nold\n<!-- status:end -->\n"
+            "<!-- seed:start -->\nold\n<!-- seed:end -->\n"
+            "past the <!-- shipped:start -->0<!-- shipped:end --> coordinates\n"
+            "<!-- tiers:start -->\nold\n<!-- tiers:end -->\n"
+            "<!-- onions:start -->\nold\n<!-- onions:end -->\n"
+            "Prose below that nothing may touch.\n")
+
+
+def _coverage(conn, monkeypatch, tmp_path):
+    import importlib
+    cov = importlib.import_module("tools.coverage")
+    monkeypatch.setattr(cov.db, "connect", lambda: conn)
+    monkeypatch.setattr(cov, "SEED", tmp_path / "seed.csv.gz")
+    (tmp_path / "seed.csv.gz").write_bytes(b"x" * 2000)
+    return cov
+
+
+def _flat(text):
+    """Generated prose is hard-wrapped, so assert on the words, not the breaks."""
+    return " ".join(text.split())
+
+
+def test_coverage_fills_every_marker_from_the_database(conn, monkeypatch,
+                                                        tmp_path):
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions", best_r=0.419)
+    out = cov.render(_readme_skeleton(), conn)
+    assert "old" not in out
+    assert "Prose below that nothing may touch." in out
+    assert "| Coordinates cached | 1 of 1 " in out
+    assert "Ernakulam" in out and "+0.419" in out
+    assert "2 KB" in out                      # the stubbed seed, decimal KB
+
+
+def test_coverage_is_idempotent(conn, monkeypatch, tmp_path):
+    """Run twice in a row it must produce no diff, or the nightly job commits
+    a no-op change to the README every single night."""
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
+    once = cov.render(_readme_skeleton(), conn)
+    assert cov.render(once, conn) == once
+
+
+def test_coverage_refuses_a_readme_with_no_markers(conn, monkeypatch, tmp_path):
+    """Better a loud failure than a silently un-updated README."""
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    with pytest.raises(LookupError):
+        cov.render("# Monsoon to Plate\n", conn)
+
+
+def test_the_onion_table_holds_the_positive_strong_curves_only(
+        conn, monkeypatch, tmp_path):
+    """The negative ones are the negative control and belong in their own
+    sentence; mixed into the table they read as part of the finding."""
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions", best_r=0.419)
+    _market(conn, "Port Blair", "Andaman", 11.62, 92.73, "Onions",
+            best_r=-0.432, best_lag=lag.MAX_LAG)
+    out = cov.render(_readme_skeleton(), conn)
+    table = out.split("| Market | Lag | r |")[1].split("\n\n")[0]
+    assert "Ernakulam" in table and "Port Blair" not in table
+    assert "runs the other way: **Port Blair**" in _flat(out)
+
+
+def test_a_boundary_peak_is_called_out_as_one(conn, monkeypatch, tmp_path):
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    _market(conn, "Port Blair", "Andaman", 11.62, 92.73, "Onions",
+            best_r=-0.432, best_lag=lag.MAX_LAG)
+    assert f"edge of the {lag.MAX_LAG}-month search window" in _flat(
+        cov.render(_readme_skeleton(), conn))
+
+
+def test_an_interior_negative_is_not_blamed_on_the_window(conn, monkeypatch,
+                                                           tmp_path):
+    """The boundary explanation is only true at the boundary."""
+    cov = _coverage(conn, monkeypatch, tmp_path)
+    _market(conn, "Somewhere", "Odisha", 20.2, 85.8, "Onions",
+            best_r=-0.30, best_lag=3)
+    assert "search window" not in cov.render(_readme_skeleton(), conn)
+
+
+def test_the_committed_readme_has_the_markers_the_job_needs():
+    """coverage.py raises if they are gone, which would break the nightly job
+    at the last step - after it had already spent the rate limit."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    for name in ("status", "seed", "shipped", "tiers", "onions"):
+        assert f"<!-- {name}:start -->" in text
+        assert f"<!-- {name}:end -->" in text

@@ -1,2 +1,4 @@
-node_modules/
+# No trailing slash: a convenience symlink to a node_modules elsewhere is a
+# file, not a directory, and `node_modules/` would let it be committed.
+node_modules
 shot-*.png

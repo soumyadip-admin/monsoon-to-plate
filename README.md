@@ -43,7 +43,7 @@ That is the whole thing, from an empty clone to a working site. To grow it past 
 
 ## Deploying it
 
-The database is 71 MB and deliberately not in git, so a fresh checkout has nothing to serve.
+The database is about 70 MB and deliberately not in git, so a fresh checkout has nothing to serve.
 `bootstrap.py` reassembles it from the two things that travel well:
 
 | Piece | Where it comes from | Cost |
@@ -335,7 +335,7 @@ into a 390 px viewport (`1fr` cannot shrink below its widest item — `minmax(0,
 *and* state. All five are fixed, the last with a regression test.
 
 A third pass, this time over deployment rather than code, found the one defect that would have
-mattered most: **the project could not actually be deployed.** The 71 MB database is
+mattered most: **the project could not actually be deployed.** The ~70 MB database is
 gitignored, the scheduled job built it into a GitHub Actions cache that Render cannot read,
 and the environment variable meant to supply it existed only as a comment. A fresh clone would
 have started with an empty database, `/health` would have returned 503, Render would have

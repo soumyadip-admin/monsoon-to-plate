@@ -1,4 +1,4 @@
-"""Carry the weather cache in the repository instead of in a 69 MB database.
+"""Carry the weather cache in the repository instead of in a 70 MB database.
 
 Of the three tables, only `weather` is expensive. Prices are one free 25 MB
 download that works from any IP, and the lag curves are a few seconds of

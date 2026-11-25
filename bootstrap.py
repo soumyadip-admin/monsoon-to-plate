@@ -1,6 +1,6 @@
 """Build a servable database from an empty checkout. Run it at deploy time.
 
-The database is 69 MB and is not in git, so a fresh Render build starts with
+The database is about 70 MB and is not in git, so a fresh Render build starts with
 nothing. This reassembles it from the two things that *are* portable:
 
     data/weather-seed.csv.gz   the rate-limited part, checked in     (instant)

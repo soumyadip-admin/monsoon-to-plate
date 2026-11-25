@@ -62,6 +62,75 @@ def test_load_is_idempotent(conn):
     assert conn.execute("SELECT COUNT(*) c FROM prices").fetchone()["c"] == 2
 
 
+# --- surviving a bad minute at HDX -----------------------------------------
+# These two requests are the only network a Render build makes. If one 502
+# fails the build, the site stays down until somebody redeploys by hand - and
+# the whole point of this repo is that nobody has to.
+
+class _HTTPResp:
+    def __init__(self, status, body="{}"):
+        self.status_code, self.text = status, body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise wfp.requests.HTTPError(str(self.status_code), response=self)
+
+    def json(self):
+        return json.loads(self.text)
+
+
+def _counting_get(monkeypatch, responses):
+    """Hand back `responses` in order, counting the calls, sleeping instantly."""
+    calls = {"n": 0}
+
+    def fake(*a, **k):
+        calls["n"] += 1
+        out = responses[min(calls["n"] - 1, len(responses) - 1)]
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    monkeypatch.setattr(wfp.requests, "get", fake)
+    monkeypatch.setattr(wfp.time, "sleep", lambda s: None)
+    return calls
+
+
+def test_a_gateway_error_is_retried_not_fatal(monkeypatch):
+    calls = _counting_get(monkeypatch, [_HTTPResp(502), _HTTPResp(200, '{"ok":1}')])
+    assert wfp.get("https://x").json() == {"ok": 1}
+    assert calls["n"] == 2
+
+
+def test_a_dropped_connection_is_retried(monkeypatch):
+    calls = _counting_get(monkeypatch, [wfp.requests.ConnectionError("reset"),
+                                        _HTTPResp(200, '{"ok":1}')])
+    assert wfp.get("https://x").json() == {"ok": 1}
+    assert calls["n"] == 2
+
+
+def test_retries_eventually_give_up_and_raise(monkeypatch):
+    calls = _counting_get(monkeypatch, [_HTTPResp(503)])
+    with pytest.raises(wfp.requests.HTTPError):
+        wfp.get("https://x", retries=2)
+    assert calls["n"] == 3                     # the first try plus two retries
+
+
+def test_a_404_is_not_retried(monkeypatch):
+    """A withdrawn dataset is not going to come back in five seconds."""
+    calls = _counting_get(monkeypatch, [_HTTPResp(404)])
+    with pytest.raises(wfp.requests.HTTPError):
+        wfp.get("https://x")
+    assert calls["n"] == 1
+
+
+def test_fetch_downloads_when_called_not_when_iterated(monkeypatch):
+    """fetch() used to be a generator, so the download happened on the first
+    next() - inside load()'s insert loop, where get() could not retry it."""
+    _counting_get(monkeypatch, [_HTTPResp(200, WFP_CSV)])
+    rows = wfp.fetch("https://x")              # no iteration yet
+    assert len(list(rows)) == 2
+
+
 # --- weather aggregation ---------------------------------------------------
 
 def _full_month(year, month, days, rain, tmax, tmin):
@@ -694,7 +763,7 @@ def test_series_404s_when_there_is_no_curve(conn, monkeypatch, tmp_path, path):
 
 
 # --- deploying from an empty checkout --------------------------------------
-# The database is 69 MB and is not in git, so everything below is what stands
+# The database is about 70 MB and is not in git, so everything below is what stands
 # between a fresh clone and a site with data in it.
 
 def _priced(conn, market, state, lat, lon, months, commodity="Onions"):

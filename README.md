@@ -23,7 +23,7 @@ corrected — see [Audit](#audit).
 | Coordinates cached | 16 of 168 — the rest is a rate-limited backfill, see below |
 | Lag curves | 333 over 17 markets, one per market/commodity pair with ≥ 24 joined months |
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 81, offline, `pytest tests/ -q` |
+| Tests | 81 offline (`pytest tests/ -q`) + 58 headless browser checks (`verify/`) |
 | Cold deploy | one command, ~40 s, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -217,11 +217,12 @@ works, but it is also the single most recognisable template on a portfolio site.
   `<input type=range>`, the charts have text alternatives.
 - **No horizontal overflow at 320, 390, 768 or 1440 px**, verified rather than assumed.
 
-Verified headless in Chrome 131 (puppeteer, SwiftShader): every market × every commodity loads
-without error, play/pause holds, deep links resolve, the API-down path shows a readable
-message, console silent, zero page errors, zero failed requests. The same sweep is run against
-a database rebuilt by `bootstrap.py` from an empty checkout, so what is verified is what a
-fresh deploy actually serves.
+Verified headless in Chrome (puppeteer, SwiftShader): **58 checks**, every market × every
+commodity loading without error, play/pause holding, deep links resolving, the API-down path
+showing a readable message, console silent, zero page errors, zero failed requests. The sweep
+is `verify/sweep.mjs` and it is in the repo — it is run against a database rebuilt by
+`bootstrap.py` from a fresh clone, so what is verified is what a deploy actually serves, not
+what works on the machine that built it.
 
 `web/og.png` is the link-preview card — 1,200 × 630, rendered by screenshotting the real page
 in the same headless Chrome and compressed with `pngquant` to 148 KB. The `/` route rewrites
@@ -246,6 +247,7 @@ web/js/charts.js       timeline and lag-curve canvases
 web/js/app.js          state, fetching, scrubbing, playback
 web/og.png             link-preview card, 1200x630
 tests/test_pipeline.py offline tests, no network
+verify/sweep.mjs       headless browser sweep, 58 checks, dev only
 .github/workflows/     two jobs: monthly prices, nightly weather + seed commit
 Procfile render.yaml   Render deployment
 ```

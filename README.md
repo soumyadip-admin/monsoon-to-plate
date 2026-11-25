@@ -86,12 +86,13 @@ discover after announcing a link. Measured:
 
 | | Peak RSS |
 |---|---|
-| `bootstrap.py`, empty clone to 333 curves | **186 MB** |
-| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **107 MB** total |
+| `bootstrap.py`, empty clone to a servable database | **169 MB** |
+| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **113 MB** total |
 
-Neither grows much with coverage. The build's peak is the 216,151-row WFP parse, which is a
-fixed cost — `lag.build` walks one market/commodity pair at a time and never holds the set.
-The server reads precomputed tables and streams nothing large.
+Measured twice, at 16 coordinates and again at 26 — 186 MB then 169 MB to build, 107 MB then
+113 MB to serve. Neither tracks coverage. The build's peak is the 216,151-row WFP parse, which
+is a fixed cost: `lag.build` walks one market/commodity pair at a time and never holds the
+set. The server reads precomputed tables and streams nothing large.
 
 Free services also sleep after 15 minutes idle and take about 50 seconds to wake, which only
 matters on the day you post the link.
@@ -198,14 +199,20 @@ the same commodity as both retail ₹/KG and wholesale ₹/100KG and those must 
 forward together: rainfall this month on the left, the price it lands on `best_lag` months
 later on the right, with the two charts tracking underneath.
 
-It opens on **Ernakulam onions, lag 4, r = +0.419 over 118 months**, and which market that is
-gets picked rather than hardcoded. Ranking on the size of `r` alone opened the page on Port
-Blair — the negative control above, the one market in the set where the mechanism cannot
-work — under a `STRONG` badge. So the rank is confidence tier first, scaled clear of
-everything else, then `|r|`, then a penalty for a peak sitting on lag 0 or lag 8. A maximum at
-the edge of the search window is not demonstrably a maximum; the real one may lie outside it
-and the engine simply clipped. Port Blair is still in the picker. It is not the first thing a
-visitor sees.
+<!-- opens:start -->
+It opens on **Kolkata tomatoes, lag 7, r = −0.611 over 111 months**, and which market that is
+gets picked rather than hardcoded.
+<!-- opens:end -->
+Ranking on the size of `r` alone opened the page on Port Blair — the negative control above,
+the one market in the set where the mechanism cannot work — under a `STRONG` badge. So the
+rank is confidence tier first, scaled clear of everything else, then `|r|`, then a penalty for
+a peak sitting on lag 0 or lag 8. A maximum at the edge of the search window is not
+demonstrably a maximum; the real one may lie outside it and the engine simply clipped. Port
+Blair is still in the picker. It is not the first thing a visitor sees.
+
+The rule lives once, in `lag.rank`. `app.py` uses it to write the link-preview card, so the
+card names the same market the page is about to open on; `web/js/app.js` carries a copy, so
+the page can pick without a second request. A test pins the two together.
 
 ### The background is the data
 

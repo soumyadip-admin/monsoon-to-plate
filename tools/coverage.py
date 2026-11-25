@@ -156,11 +156,26 @@ def blocks(conn):
             f"{len(down)} strong onion curve{'s' if many else ''} "
             f"run{'' if many else 's'} the other way: {named}." + note)
 
+    # Which market the page opens on is decided by lag.rank, so the backfill
+    # moves it the night a stronger curve lands.
+    scored = [r for r in conn.execute(
+        "SELECT market, commodity, best_lag, best_r, n_months, confidence "
+        "FROM lags WHERE confidence != 'noise'")]
+    if scored:
+        t = max(scored, key=lambda r: lag.rank(r["confidence"], r["best_r"],
+                                               r["best_lag"]))
+        opens = wrap(f"It opens on **{t['market']} {t['commodity'].lower()}, "
+                     f"lag {t['best_lag']}, r = {signed(t['best_r'])} over "
+                     f"{t['n_months']} months**, and which market that is gets "
+                     f"picked rather than hardcoded.")
+    else:
+        opens = "It opens on the strongest curve the database holds."
+
     # `shipped` is a bare number inside a sentence, so it gets no surrounding
     # newlines; the rest are whole blocks and need them.
     return {"status": f"\n{status}\n", "seed": f"\n{seed}\n",
             "shipped": shipped, "tiers": f"\n{tiers}\n",
-            "onions": f"\n{onion}\n"}
+            "onions": f"\n{onion}\n", "opens": f"\n{opens}\n"}
 
 
 def render(text, conn):

@@ -942,6 +942,7 @@ def _readme_skeleton():
             "past the <!-- shipped:start -->0<!-- shipped:end --> coordinates\n"
             "<!-- tiers:start -->\nold\n<!-- tiers:end -->\n"
             "<!-- onions:start -->\nold\n<!-- onions:end -->\n"
+            "<!-- opens:start -->\nold\n<!-- opens:end -->\n"
             "Prose below that nothing may touch.\n")
 
 
@@ -1022,7 +1023,7 @@ def test_the_committed_readme_has_the_markers_the_job_needs():
     """coverage.py raises if they are gone, which would break the nightly job
     at the last step - after it had already spent the rate limit."""
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    for name in ("status", "seed", "shipped", "tiers", "onions"):
+    for name in ("status", "seed", "shipped", "tiers", "onions", "opens"):
         assert f"<!-- {name}:start -->" in text
         assert f"<!-- {name}:end -->" in text
 

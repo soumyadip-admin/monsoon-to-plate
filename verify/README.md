@@ -12,9 +12,10 @@ python bootstrap.py && gunicorn app:app --bind 0.0.0.0:8099
 npm install
 BASE=http://127.0.0.1:8099 REPO=.. node sweep.mjs     # 60 checks, breadth
 BASE=http://127.0.0.1:8099 node fifteen.mjs           # 255 checks, depth
+BASE=http://127.0.0.1:8099 OUT=../../shots node gallery.mjs   # pictures, not checks
 ```
 
-Both exit non-zero on failure and print every check they ran.
+The two harnesses exit non-zero on failure and print every check they ran.
 
 ## sweep.mjs — does anything break?
 
@@ -61,6 +62,23 @@ driest month and its wettest and checks:
 | | console silent, nothing thrown, nothing failed |
 
 A screenshot of each pair lands in `verify/shots/`, which is gitignored.
+
+## gallery.mjs — pictures for other people
+
+Not a test. Nine screenshots: the page on a 1440 × 900 laptop and on a 390 ×
+844 phone, the charts on their own at both widths, a month with 2 mm of rain
+beside one with 947, and a pair the method declines to find anything in. Each
+shot waits for the sky to arrive before it fires — the wetness is set at once,
+but the drops fall into the frame over the following few seconds, and a
+screenshot taken early is of a clear night.
+
+Two details worth keeping if you edit it. The first shot waits ten seconds
+rather than six, because the heaviest months take longest to look heavy. And
+the phone chart shot widens the window before photographing the element:
+asking Chrome to capture past the bottom of the window drags `position: fixed`
+furniture into the frame, and the one fixed thing here is the keyboard-only
+"Skip to the data" link, which would then appear in a picture of a page where
+no visitor ever sees it.
 
 ## Run it against a fresh clone
 

@@ -20,7 +20,7 @@ const browser = await puppeteer.launch({
 });
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
-await page.goto(BASE + "/", { waitUntil: "networkidle0", timeout: 45000 });
+await page.goto(BASE + "/", { waitUntil: "domcontentloaded", timeout: 45000 });
 await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
 
 // The sky eases towards the month's rainfall over a second or so, and the

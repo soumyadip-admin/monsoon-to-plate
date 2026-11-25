@@ -9,7 +9,11 @@ const LAUNCH = {
     "--window-size=1440,900",
   ],
 };
-const NAV = { waitUntil: "networkidle0", timeout: 45000 };
+/* Not networkidle0. Some Chrome builds never emit that event for this page even
+   with zero requests in flight, and then every navigation waits out the clock.
+   Every goto below is followed by a waitForFunction on something real anyway,
+   which is the stronger check: the markets are loaded, or they are not. */
+const NAV = { waitUntil: "domcontentloaded", timeout: 45000 };
 
 let failures = 0;
 const ok = (name, cond, extra = "") => {

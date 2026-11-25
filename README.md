@@ -281,6 +281,12 @@ market's driest month and its wettest and asserts that the figure on screen is t
 the database, that the sky's wetness is the one `sqrt(rain / local record)` implies, and that
 the price quoted is the one `best_lag` months later rather than the one beside it.
 
+`verify/gallery.mjs` takes no measurements. It writes the nine pictures worth putting in a
+post — the page on a laptop, the same page on a phone, the charts on their own, one month
+with no rain beside one with 947 mm of it, and a pair the method declines to find anything
+in. It waits ten seconds before the first shot: the sky reaches full strength immediately
+but the drops still have to fall into the frame.
+
 `web/og.png` is the link-preview card — 1,200 × 630, rendered by screenshotting
 `verify/card.html` in the same headless Chrome and quantised with ImageMagick to 136 KB. The
 `/` route rewrites `og:image` to an absolute URL at request time, because LinkedIn and Slack
@@ -309,6 +315,7 @@ verify/sweep.mjs       headless browser sweep, 60 checks, dev only
 verify/fifteen.mjs     fifteen crops, driest month vs wettest, 255 checks, dev only
 verify/card.mjs        renders verify/card.html to web/og.png, dev only
 verify/shot.mjs        screenshots the page as a visitor meets it, dev only
+verify/gallery.mjs     the set of screenshots worth showing people, dev only
 .github/workflows/     two jobs: monthly prices, nightly weather + seed commit
 Procfile render.yaml   Render deployment
 ```

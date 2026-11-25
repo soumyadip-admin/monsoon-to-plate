@@ -18,7 +18,9 @@ import { mkdirSync } from "node:fs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:8080";
 const SHOTS = "shots";
-const NAV = { waitUntil: "networkidle0", timeout: 45000 };
+/* Not networkidle0 - see the note in sweep.mjs. The waitForFunction after each
+   goto is the real gate. */
+const NAV = { waitUntil: "domcontentloaded", timeout: 45000 };
 
 const CASES = [
   { market: "Shillong",     commodity: "Onions",              rain: 3984, note: "wettest market in the set" },

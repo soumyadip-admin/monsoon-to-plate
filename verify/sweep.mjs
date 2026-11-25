@@ -15,6 +15,15 @@ const LAUNCH = {
    which is the stronger check: the markets are loaded, or they are not. */
 const NAV = { waitUntil: "domcontentloaded", timeout: 45000 };
 
+/* Loaded, not merely parsed. The market list arrives first and the series a
+   moment later, so gating on the pickers alone reads the page mid-flight and
+   sees a row of em-dashes. Wait for a reading to actually be on screen. */
+const ready = (page) => page.waitForFunction(
+  () => document.querySelector("#market")?.options.length > 0
+     && document.querySelector("#lagNum")?.textContent.trim() !== "—"
+     && document.querySelector("#rainVal")?.textContent.trim() !== "—",
+  { timeout: 25000 });
+
 let failures = 0;
 const ok = (name, cond, extra = "") => {
   if (!cond) failures++;
@@ -61,8 +70,7 @@ console.log("\n=== 1. first load ===");
   const res = await page.goto(BASE + "/", NAV);
   ok("HTTP 200", res.status() === 200, `got ${res.status()}`);
 
-  await page.waitForFunction(
-    () => document.querySelector("#market")?.options.length > 0, { timeout: 20000 });
+  await ready(page);
 
   const state = await page.evaluate(() => ({
     tier: document.querySelector("#renderMode")?.textContent?.trim(),
@@ -117,7 +125,7 @@ console.log("\n=== 2. every market x every commodity ===");
   await page.setViewport({ width: 1440, height: 900 });
   const sink = watch(page);
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
 
   const markets = await page.$$eval("#market option", (o) => o.map((x) => x.value));
   let pairs = 0, blank = [];
@@ -155,26 +163,35 @@ console.log("\n=== 3. playback ===");
   await page.setViewport({ width: 1440, height: 900 });
   const sink = watch(page);
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
 
-  const before = await page.$eval("#scrub", (e) => +e.value);
+  /* Watch for the scrubber to move rather than sleeping a fixed number of
+     milliseconds and hoping. Playback runs off requestAnimationFrame, and a
+     software-rendered window that nobody is looking at gets throttled hard -
+     on a slow run nine frames a second becomes one, and a fixed 900 ms wait
+     reports a working feature as broken. */
+  const moved = (from) => page.waitForFunction(
+    (v) => +document.querySelector("#scrub").value > v, { timeout: 15000, polling: 100 }, from)
+    .then(() => true, () => false);
+  const at = () => page.$eval("#scrub", (e) => +e.value);
+
+  const before = await at();
   await page.click("#play");
-  await new Promise((r) => setTimeout(r, 1600));
-  const during = await page.$eval("#scrub", (e) => +e.value);
+  const advanced = await moved(before);
+  const during = await at();
   await page.click("#play");
   await new Promise((r) => setTimeout(r, 700));
-  const paused = await page.$eval("#scrub", (e) => +e.value);
+  const paused = await at();
   await new Promise((r) => setTimeout(r, 700));
-  const stillPaused = await page.$eval("#scrub", (e) => +e.value);
+  const stillPaused = await at();
 
-  ok("play advances the scrubber", during > before, `${before} -> ${during}`);
+  ok("play advances the scrubber", advanced && during > before, `${before} -> ${during}`);
   ok("pause holds it", paused === stillPaused, `${paused} == ${stillPaused}`);
 
   // Space bar toggles too.
   await page.keyboard.press("Space");
-  await new Promise((r) => setTimeout(r, 900));
-  const afterSpace = await page.$eval("#scrub", (e) => +e.value);
-  ok("space bar resumes", afterSpace > stillPaused, `${stillPaused} -> ${afterSpace}`);
+  const resumed = await moved(stillPaused);
+  ok("space bar resumes", resumed, `${stillPaused} -> ${await at()}`);
   ok("no errors during playback", sink.errors.length === 0, sink.errors.join(" | "));
   await page.close();
 }
@@ -188,7 +205,7 @@ console.log("\n=== 4. deep links ===");
 
   // Pick a real in-range month from the API rather than guessing.
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
   const probe = await page.evaluate(async () => {
     const ms = await (await fetch("/api/markets")).json();
     const m = ms[0];
@@ -201,7 +218,7 @@ console.log("\n=== 4. deep links ===");
   const url = `${BASE}/?market=${encodeURIComponent(probe.market)}`
             + `&commodity=${encodeURIComponent(probe.commodity)}&month=${probe.month}`;
   await page.goto(url, NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
   await new Promise((r) => setTimeout(r, 400));
   const got = await page.evaluate(() => ({
     market: document.querySelector("#market").value,
@@ -231,7 +248,7 @@ for (const w of [320, 390, 768, 1440]) {
   const page = await browser.newPage();
   await page.setViewport({ width: w, height: 800, deviceScaleFactor: w < 500 ? 3 : 1 });
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
   await new Promise((r) => setTimeout(r, 300));
   const over = await page.evaluate(() => {
     const d = document.documentElement;
@@ -254,7 +271,7 @@ console.log("\n=== 6. prefers-reduced-motion ===");
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   const sink = watch(page);
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
   const tier = await page.$eval("#renderMode", (e) => e.textContent.trim());
   ok("falls back to static", /static/i.test(tier), tier);
   ok("page still usable", await page.$eval("#rainVal", (e) => e.textContent.trim().length > 0));
@@ -289,7 +306,7 @@ console.log("\n=== 8. accessibility ===");
   const page = await browser.newPage();
   await page.setViewport({ width: 1440, height: 900 });
   await page.goto(BASE + "/", NAV);
-  await page.waitForFunction(() => document.querySelector("#market")?.options.length > 0);
+  await ready(page);
   await new Promise((r) => setTimeout(r, 400));
   const a = await page.evaluate(() => ({
     skip: !!document.querySelector('a[href="#main"], .skip, .skip-link'),

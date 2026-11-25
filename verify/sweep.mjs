@@ -333,10 +333,19 @@ console.log("\n=== 9. link preview ===");
   ok("og:image 200s", card.status() === 200, `${card.status()}`);
   const bytes = (await card.buffer()).length;
   ok("og:image under 300 KB", bytes < 300 * 1024, `${Math.round(bytes / 1024)} KB`);
+  const url = /<meta[^>]+property="og:url"[^>]+content="([^"]+)"/.exec(html);
+  ok("og:url is absolute", !!url && /^https?:\/\//.test(url[1]), url?.[1]);
   const hasTitle = /<meta[^>]+property="og:title"/.test(html);
   const hasDesc = /<meta[^>]+property="og:description"/.test(html);
   ok("og:title present", hasTitle);
   ok("og:description present", hasDesc);
+  // Render terminates TLS at its proxy, so without the fix in app.py an
+  // https page serves an http card and LinkedIn drops the image.
+  const proxied = await fetch(BASE + "/", {
+    headers: { "X-Forwarded-Proto": "https", Host: "monsoon.example.in" },
+  }).then((r) => r.text());
+  const pog = /<meta[^>]+property="og:image"[^>]+content="([^"]+)"/.exec(proxied);
+  ok("card is https when the request is", pog?.[1].startsWith("https://"), pog?.[1]);
   await page.close();
 }
 

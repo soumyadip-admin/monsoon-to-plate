@@ -6,6 +6,7 @@ calls would take the whole site down under load. Refresh happens in the
 scheduled job, not here.
 """
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -97,6 +98,27 @@ def _float_arg(name):
         raise BadRequest(f"{name} must be a number, got {raw!r}")
 
 
+def site_root():
+    """The public base URL of this site, with the scheme the visitor used.
+
+    `request.url_root` alone is not enough behind Render. Render terminates
+    TLS at its proxy and talks to the container over plain HTTP, so the scheme
+    has to come from the X-Forwarded-Proto header - and gunicorn only honours
+    that header from an address in `forwarded_allow_ips`, which defaults to
+    127.0.0.1. Render's proxy is not on 127.0.0.1, so the header is dropped
+    and an https page would advertise an http card.
+
+    RENDER_EXTERNAL_URL is set by the platform rather than sent by a client,
+    so it needs no trust decision. Preferring it only when the request did not
+    already arrive over https keeps a custom domain working, and leaves local
+    development on http://127.0.0.1 alone.
+    """
+    root = request.url_root.rstrip("/")
+    if not root.startswith("https://"):
+        root = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or root
+    return root
+
+
 @app.get("/")
 def index():
     """Serve the page, with the link-preview image resolved to an absolute URL.
@@ -107,9 +129,12 @@ def index():
     so the substitution happens here rather than in the file.
     """
     page = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8")
-    return Response(page.replace('content="/static/og.png"',
-                                 f'content="{request.url_root}static/og.png"'),
-                    mimetype="text/html")
+    root = site_root()
+    page = page.replace('content="/static/og.png"',
+                        f'content="{root}/static/og.png"')
+    page = page.replace('<meta property="og:url" content="/">',
+                        f'<meta property="og:url" content="{root}/">')
+    return Response(page, mimetype="text/html")
 
 
 @app.get("/health")

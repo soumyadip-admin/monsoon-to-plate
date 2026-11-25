@@ -545,6 +545,50 @@ def test_index_rewrites_the_preview_image_to_an_absolute_url(monkeypatch,
     body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
     assert 'content="/static/og.png"' not in body
     assert 'content="http://localhost/static/og.png"' in body
+    assert 'content="http://localhost/"' in body                  # og:url too
+
+
+def test_the_card_is_https_behind_rendersproxy(monkeypatch, tmp_path):
+    """Render terminates TLS at its proxy and reaches the container over plain
+    HTTP, so request.url_root says http. Gunicorn would normally repair that
+    from X-Forwarded-Proto, but it only trusts that header from 127.0.0.1 and
+    the proxy is not on 127.0.0.1 - so an https page would advertise an http
+    card, and LinkedIn drops mixed-content images. RENDER_EXTERNAL_URL comes
+    from the platform, not from a client, so it needs no trust decision."""
+    monkeypatch.setenv("RENDER_EXTERNAL_URL",
+                       "https://monsoon-to-plate.onrender.com")
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert 'content="https://monsoon-to-plate.onrender.com/static/og.png"' in body
+    assert 'content="https://monsoon-to-plate.onrender.com/"' in body
+    assert "http://localhost" not in body
+
+
+def test_a_trailing_slash_on_the_env_var_does_not_double_up(monkeypatch,
+                                                            tmp_path):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://example.org/")
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert 'content="https://example.org/static/og.png"' in body
+    assert "//static" not in body
+
+
+def test_a_real_https_request_wins_over_the_env_var(monkeypatch, tmp_path):
+    """A custom domain still reaches the app as https. Whatever the visitor
+    actually typed is more canonical than the onrender.com fallback."""
+    monkeypatch.setenv("RENDER_EXTERNAL_URL",
+                       "https://monsoon-to-plate.onrender.com")
+    body = (_client(monkeypatch, tmp_path)
+            .get("/", base_url="https://monsoon.example.in")
+            .get_data(as_text=True))
+    assert 'content="https://monsoon.example.in/static/og.png"' in body
+    assert "onrender.com" not in body
+
+
+def test_the_preview_image_the_card_points_at_actually_exists(monkeypatch,
+                                                              tmp_path):
+    """An og:image URL that 404s is the same blank card as no og:image."""
+    r = _client(monkeypatch, tmp_path).get("/static/og.png")
+    assert r.status_code == 200
+    assert r.mimetype == "image/png"
 
 
 def test_markets_lists_each_market_once_with_its_own_commodities(

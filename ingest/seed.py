@@ -56,7 +56,7 @@ def export(conn, path=SEED_PATH, verbose=True):
     if verbose:
         coords = len({(r["latitude"], r["longitude"]) for r in rows})
         print(f"wrote {len(rows):,} month-rows for {coords} coordinates to "
-              f"{path.name} ({path.stat().st_size / 1024:.0f} KB)")
+              f"{path.name} ({path.stat().st_size / 1000:.0f} KB)")
     return len(rows)
 
 

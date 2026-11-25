@@ -48,7 +48,7 @@ The database is 71 MB and deliberately not in git, so a fresh checkout has nothi
 
 | Piece | Where it comes from | Cost |
 |---|---|---|
-| Weather | `data/weather-seed.csv.gz`, committed — 11,872 month-rows, 89 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 11,872 month-rows, 91 KB | instant |
 | Prices | one WFP download via HDX, works from any IP, no key | ~25 s |
 | Lag curves | arithmetic over the two tables above | ~10 s |
 
@@ -91,8 +91,9 @@ weighted. A 62-year, three-variable pull works out at roughly:
 (22,604 days / 14) x (3 variables / 10)  ~=  480 calls
 ```
 
-against a budget of 5,000/hour and 10,000/day, **per IP**. Measured in practice: about five
-to six coordinates go through before the limiter starts returning 429.
+against a budget of 5,000/hour and 10,000/day, **per IP**. Measured in practice: somewhere
+between five and eleven coordinates go through before the limiter starts returning 429, and
+then nothing at all until the hour rolls over.
 
 So the 168-coordinate backfill is a multi-night job, not a single run. This is designed for:
 
@@ -252,7 +253,9 @@ verify/sweep.mjs       headless browser sweep, 58 checks, dev only
 Procfile render.yaml   Render deployment
 ```
 
-No bundler, no `node_modules`, no npm. Three ES modules served as they are written.
+The site itself has no bundler, no `node_modules` and no npm — three ES modules served as
+they are written. `verify/` is the one npm thing in the repo and it never ships: it is a
+development harness, and nothing under `web/` imports it.
 
 ## API
 
@@ -269,10 +272,11 @@ GET /api/lag/Sugar%20(jaggery/gur)
 GET /api/weather?lat=9.98&lon=76.28
 ```
 
-`/api/markets` (11.9 KB, ~3 ms) is what fills the pickers: only markets whose coordinate
-already has weather cached, each with its commodity list and its strongest curve.
+`/api/markets` (33 KB, ~5 ms) is what fills the pickers: only markets whose coordinate
+already has weather cached, each with its full commodity list and its strongest curve,
+ordered by that curve.
 
-`/api/series/<market>/<commodity>` (44 KB, ~10 ms) is everything the page animates — all 742
+`/api/series/<market>/<commodity>` (42 KB, ~27 ms) is everything the page animates — all 742
 cached rain months, the 127 of them that have a price, the full lag curve, and the scales.
 Unknown pairs are a 404. Unpriced months come back with `"price": null` rather than being
 dropped. Written as a CTE plus a `LEFT JOIN`; as a correlated subquery it ran 742 times and

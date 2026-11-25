@@ -23,7 +23,7 @@ const el = {
   priceVal: $("priceVal"), priceSub: $("priceSub"), priceWhen: $("priceWhen"),
   arrowLag: $("arrowLag"),
   lagNum: $("lagNum"), lagR: $("lagR"), lagN: $("lagN"), lagConf: $("lagConf"),
-  hero: $("hero"),
+  hero: $("hero"), nPrices: $("nPrices"),
   timeline: $("timeline"), lagcurve: $("lagcurve"),
   curveNote: $("curveNote"), footerMeta: $("footerMeta"),
   err: $("err"), console: $("console"),
@@ -303,6 +303,17 @@ async function boot() {
     fail("No market has weather cached yet. The backfill is rate limited and runs nightly.");
     return;
   }
+
+  // WFP publishes a new month of prices roughly monthly, so the count in the
+  // lede comes from the server rather than being typed in and going stale.
+  // Deliberately not awaited: a number in a sentence is not worth delaying
+  // the page for, and the typed-in figure is a reasonable fallback.
+  getJSON("/health")
+    .then((h) => {
+      const n = h?.rows?.prices;
+      if (n) el.nPrices.textContent = n.toLocaleString("en-US");
+    })
+    .catch(() => {});
 
   for (const m of state.markets) {
     const o = document.createElement("option");

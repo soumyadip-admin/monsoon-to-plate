@@ -8,11 +8,13 @@ scheduled job, not here.
 import json
 import os
 import sqlite3
+from html import escape
 from pathlib import Path
 
 from flask import Flask, Response, g, jsonify, request
 
 import db
+from analysis import lag as lagmod
 
 app = Flask(__name__, static_folder="web", static_url_path="/static")
 
@@ -119,14 +121,73 @@ def site_root():
     return root
 
 
+def headline_curve(conn):
+    """The curve the page will open on, by the ranking in analysis/lag.py.
+
+    The share card quotes it. Computed here rather than written into the HTML
+    because the backfill adds markets nightly and the top curve moves: on the
+    day the card said "Ernakulam onions" the page had already moved on to
+    Kolkata tomatoes, and a card that argues with the page it links to is
+    worse than no card.
+    """
+    rows = conn.execute("""
+        SELECT market, commodity, best_lag, best_r, n_months, confidence
+        FROM lags WHERE confidence != 'noise'
+    """).fetchall()
+    if not rows:
+        return None
+    return max(rows, key=lambda r: lagmod.rank(r["confidence"], r["best_r"],
+                                               r["best_lag"]))
+
+
+def card_text(conn):
+    """(title, description) for the link preview, or None to keep the file's."""
+    top = headline_curve(conn)
+    if top is None:
+        return None
+    direction = "rise" if top["best_r"] > 0 else "fall"
+    months = ("the same month"
+              if top["best_lag"] == 0 else
+              f"{top['best_lag']} month{'' if top['best_lag'] == 1 else 's'} later")
+    n_markets = conn.execute("SELECT COUNT(*) FROM "
+                             "(SELECT DISTINCT market, admin1 FROM lags)"
+                             ).fetchone()[0]
+    n_prices = conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
+    title = (f"Monsoon to Plate — {top['market']}'s "
+             f"{top['commodity'].lower()} {direction} {months}")
+    desc = (f"62 years of ERA5 rainfall joined to {n_prices:,} Indian food "
+            f"prices across {n_markets} market{'' if n_markets == 1 else 's'}. "
+            f"The strongest curve in the set: {top['market']} "
+            f"{top['commodity'].lower()}, peaking {months} at "
+            f"r = {top['best_r']:+.2f} over {top['n_months']} months. "
+            f"And the background is the data.")
+    return title, desc
+
+
+def _meta(page, prop, value, attr="property"):
+    """Replace one meta tag's content, leaving the rest of the file alone."""
+    marker = f'<meta {attr}="{prop}" content="'
+    i = page.find(marker)
+    if i == -1:
+        return page
+    start = i + len(marker)
+    end = page.find('"', start)
+    # The attribute is double-quoted, so " has to go and ' does not; escaping
+    # the apostrophe too would turn every "Ernakulam's" into "Ernakulam&#x27;s"
+    # in anything that shows the raw tag.
+    safe = escape(value, quote=False).replace('"', "&quot;")
+    return page[:start] + safe + page[end:]
+
+
 @app.get("/")
 def index():
-    """Serve the page, with the link-preview image resolved to an absolute URL.
+    """Serve the page, with the link preview resolved against this request.
 
-    LinkedIn, Slack and X all fetch og:image without running any JavaScript,
+    LinkedIn, Slack and X all read these tags without running any JavaScript,
     and several of them refuse a relative path outright - which is exactly how
     you end up with a blank card. The host is only knowable at request time,
-    so the substitution happens here rather than in the file.
+    and the headline curve moves as the backfill grows, so both are filled in
+    here rather than written into the file.
     """
     page = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8")
     root = site_root()
@@ -134,6 +195,14 @@ def index():
                         f'content="{root}/static/og.png"')
     page = page.replace('<meta property="og:url" content="/">',
                         f'<meta property="og:url" content="{root}/">')
+    try:
+        text = card_text(_conn())
+    except sqlite3.OperationalError:
+        text = None          # no database yet; the file's own copy still reads fine
+    if text:
+        page = _meta(page, "og:title", text[0])
+        page = _meta(page, "og:description", text[1])
+        page = _meta(page, "description", text[1], attr="name")
     return Response(page, mimetype="text/html")
 
 

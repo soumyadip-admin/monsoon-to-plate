@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>og card</title>
+<style>
+  /* Same palette as web/css/app.css, so the card and the page look like one
+     thing. Deliberately says nothing that a nightly backfill can falsify:
+     no market name, no correlation, no coordinate count. Those live in the
+     og:title and og:description, which app.py generates per request. */
+  :root {
+    --ink: #e8eef6;
+    --muted: #8b9ab0;
+    --faint: #5e6b7e;
+    --rain: #4fc3f7;
+    --price: #ffb74d;
+    --strong: #5ee6a8;
+    --edge: rgba(255, 255, 255, 0.09);
+    --font: "DejaVu Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+            Roboto, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; }
+  body {
+    font-family: var(--font);
+    color: var(--ink);
+    background:
+      radial-gradient(1100px 700px at 78% -12%, #16233a 0%, rgba(22,35,58,0) 62%),
+      radial-gradient(800px 600px at 8% 108%, #0d1b2b 0%, rgba(13,27,43,0) 60%),
+      linear-gradient(#070b13, #05070c);
+    position: relative;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #rain { position: absolute; inset: 0; }
+  .wrap {
+    position: relative;
+    height: 100%;
+    padding: 54px 72px 44px;
+    display: flex;
+    flex-direction: column;
+  }
+  .eyebrow {
+    font-size: 17px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--rain);
+    font-weight: 600;
+  }
+  h1 {
+    margin-top: 20px;
+    font-size: 74px;
+    line-height: 1.04;
+    letter-spacing: -0.022em;
+    font-weight: 800;
+    max-width: 17ch;
+  }
+  h1 em { font-style: normal; color: var(--price); }
+  .lede {
+    margin-top: 24px;
+    font-size: 23px;
+    line-height: 1.5;
+    color: #c3cedd;
+    max-width: 50ch;
+  }
+  .lede strong { color: var(--ink); font-weight: 700; }
+  .stats {
+    margin-top: auto;
+    display: flex;
+    gap: 46px;
+    align-items: flex-end;
+    border-top: 1px solid var(--edge);
+    padding-top: 26px;
+  }
+  .stat .k {
+    font-size: 13px;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .stat .v {
+    font-size: 27px;
+    font-weight: 700;
+    margin-top: 5px;
+  }
+  .stat .v.rain { color: var(--rain); }
+  .stat .v.price { color: var(--price); }
+  .stat .v.ok { color: var(--strong); }
+  .brand {
+    margin-left: auto;
+    text-align: right;
+    font-size: 16px;
+    color: var(--muted);
+  }
+  .brand b { color: var(--ink); font-size: 19px; display: block; }
+  .dot {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--rain);
+    box-shadow: 0 0 14px var(--rain);
+    margin-right: 9px;
+    vertical-align: 1px;
+  }
+</style>
+</head>
+<body>
+<canvas id="rain" width="1200" height="630"></canvas>
+
+<div class="wrap">
+  <p class="eyebrow">Rainfall → food prices · India · 1965–2026</p>
+
+  <h1>How long does rain take to reach a&nbsp;<em>price</em>?</h1>
+
+  <p class="lede">
+    Six decades of rainfall measured at the <strong>exact coordinate of each Indian
+    market</strong>, joined to the recorded price of what grows there — then every
+    offset from zero to eight months is tested, and scored.
+  </p>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Rainfall</div><div class="v rain">62 years</div></div>
+    <div class="stat"><div class="k">Prices joined</div><div class="v price">216,000+</div></div>
+    <div class="stat"><div class="k">Lags tested</div><div class="v">0–8 months</div></div>
+    <div class="stat"><div class="k">Every curve</div><div class="v ok">scored</div></div>
+    <div class="brand"><b><span class="dot"></span>Monsoon to Plate</b>
+      ERA5 reanalysis × WFP food prices</div>
+  </div>
+</div>
+
+<script>
+// Rain, drawn rather than shipped as an asset, so the card has no binary
+// dependency and regenerates identically. Fixed seed: a card that changes
+// every time it is built produces a pointless diff.
+const c = document.getElementById("rain").getContext("2d");
+let s = 20240615;
+const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+
+for (let i = 0; i < 230; i++) {                      // streaks
+  const x = rnd() * 1260 - 30, y = rnd() * 630;
+  const len = 60 + rnd() * 190, lean = 10 + rnd() * 8;
+  const a = 0.015 + rnd() * 0.05;
+  const g = c.createLinearGradient(x, y, x - lean, y + len);
+  g.addColorStop(0, `rgba(190,215,240,0)`);
+  g.addColorStop(0.5, `rgba(190,215,240,${a})`);
+  g.addColorStop(1, `rgba(190,215,240,0)`);
+  c.strokeStyle = g;
+  c.lineWidth = rnd() < 0.15 ? 1.6 : 0.8;
+  c.beginPath();
+  c.moveTo(x, y);
+  c.lineTo(x - lean, y + len);
+  c.stroke();
+}
+
+for (let i = 0; i < 48; i++) {                       // droplets on the glass
+  const x = rnd() * 1200, y = rnd() * 630, r = 2 + rnd() * 7;
+  const g = c.createRadialGradient(x - r * 0.3, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, "rgba(226,238,250,0.30)");
+  g.addColorStop(0.6, "rgba(160,190,220,0.10)");
+  g.addColorStop(1, "rgba(120,150,185,0)");
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(x, y, r, 0, 6.2832);
+  c.fill();
+}
+document.documentElement.dataset.painted = "1";
+</script>
+</body>
+</html>

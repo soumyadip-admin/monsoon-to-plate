@@ -883,25 +883,25 @@ def test_bootstrap_fails_loudly_rather_than_serving_an_empty_site(
 APP_JS = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
 
 
-def _rank(confidence, best_r, best_lag, max_lag=lag.MAX_LAG):
-    """The ranking in web/js/app.js, rewritten in Python so it can be tested.
-
-    Duplicated logic is a liability, but the alternative is a headless browser
-    in the offline suite, and the thing worth protecting here is the rule, not
-    the two lines that implement it.
-    """
-    tier = {"strong": 2, "weak": 1}.get(confidence, 0)
-    edge = 0.5 if best_lag in (0, max_lag) else 0.0
-    return tier * 10 + abs(best_r) - edge
+_rank = lag.rank          # the rule itself lives in analysis/lag.py
 
 
-def test_front_end_ranking_matches_the_copy_tested_here():
-    """_rank is a hand translation of the one in app.js, which is worth
-    nothing if the original changes underneath it. MAX_LAG has the same
-    problem: it lives in analysis/lag.py and is copied into the page."""
+def test_front_end_ranking_matches_the_python_one():
+    """app.js carries a copy of lag.rank, because the page ranks client-side
+    from data it already has. The copy is worth nothing if the original
+    changes underneath it, so pin the three numbers that define the rule."""
     assert f"const MAX_LAG = {lag.MAX_LAG};" in APP_JS
-    assert '{ strong: 2, weak: 1 }[c.confidence] || 0) * 10' in APP_JS
-    assert 'c.best_lag === 0 || c.best_lag === MAX_LAG ? 0.5 : 0' in APP_JS
+    assert (f"{{ strong: {lag._TIER['strong'] // 10}, "
+            f"weak: {lag._TIER['weak'] // 10} }}[c.confidence] || 0) * 10") in APP_JS
+    assert (f"c.best_lag === 0 || c.best_lag === MAX_LAG ? "
+            f"{lag.EDGE_PENALTY} : 0") in APP_JS
+
+
+def test_the_share_card_quotes_the_curve_the_page_opens_on():
+    """The card and the page must not disagree: a visitor who clicks a card
+    about Ernakulam onions and lands on Kolkata tomatoes has been lied to."""
+    import app as application
+    assert application.lagmod.rank is lag.rank
 
 
 def test_the_page_opens_on_evidence_not_on_the_biggest_r():
@@ -1025,3 +1025,109 @@ def test_the_committed_readme_has_the_markers_the_job_needs():
     for name in ("status", "seed", "shipped", "tiers", "onions"):
         assert f"<!-- {name}:start -->" in text
         assert f"<!-- {name}:end -->" in text
+
+
+# --- the share card ---------------------------------------------------------
+# The card is the whole first impression on LinkedIn, and the backfill moves
+# the curve it quotes every night, so it is generated per request from the
+# same ranking the page uses.
+
+def test_the_card_names_the_curve_the_page_will_open_on(conn, monkeypatch,
+                                                         tmp_path):
+    import app as application
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions", best_r=0.419)
+    _market(conn, "Kolkata", "West Bengal", 22.57, 88.37, "Tomatoes",
+            best_r=-0.611, best_lag=7)
+    assert application.headline_curve(conn)["market"] == "Kolkata"
+    title, desc = application.card_text(conn)
+    assert "Kolkata's tomatoes fall 7 months later" in title
+    assert "Ernakulam" not in title
+
+
+def test_the_card_says_rise_for_a_positive_curve(conn):
+    import app as application
+    _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions", best_r=0.419)
+    title, _ = application.card_text(conn)
+    assert "onions rise 3 months later" in title
+
+
+def test_the_card_reads_right_at_lag_zero_and_one(conn):
+    import app as application
+    _market(conn, "Dindigul", "Tamil Nadu", 10.36, 77.98, "Onions", best_lag=1)
+    assert "1 month later" in application.card_text(conn)[0]
+    conn.execute("UPDATE lags SET best_lag = 0")
+    assert "the same month" in application.card_text(conn)[0]
+
+
+def test_the_card_ignores_noise(conn):
+    """A noise curve is explicitly the thing the UI must not claim."""
+    import app as application
+    _market(conn, "Nowhere", "Nowhere", 1.0, 1.0, "Rice", best_r=0.9)
+    conn.execute("UPDATE lags SET confidence = 'noise'")
+    assert application.headline_curve(conn) is None
+    assert application.card_text(conn) is None
+
+
+def test_an_empty_database_leaves_the_files_own_card_alone(monkeypatch,
+                                                            tmp_path):
+    """A half-built deploy should serve a dull card, not a broken page."""
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert 'property="og:title"' in body and "og:description" in body
+
+
+def test_a_market_name_cannot_write_markup_into_the_card(conn, monkeypatch,
+                                                          tmp_path):
+    """Market and commodity names come out of a third-party CSV, and this is
+    the one place they are interpolated into HTML rather than into a DOM
+    node."""
+    import app as application
+    _market(conn, '"><script>x</script>', "Kerala", 9.98, 76.28, "Onions")
+    title, _ = application.card_text(conn)
+    page = application._meta('<meta property="og:title" content="old">',
+                             "og:title", title)
+    assert "<script>" not in page
+    assert "&lt;script&gt;" in page
+
+
+def test_the_served_page_carries_the_generated_card(conn, monkeypatch,
+                                                     tmp_path):
+    """End to end through the route, not just the helper."""
+    import app as application
+    monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "test.db")
+    _market(conn, "Bhopal", "Madhya Pradesh", 23.27, 77.4, "Onions",
+            best_r=0.454, best_lag=3)
+    monkeypatch.setattr(application, "_conn", lambda: conn)
+    body = application.app.test_client().get("/").get_data(as_text=True)
+    assert "Bhopal's onions rise 3 months later" in body
+    # The description tags must carry this database's numbers, not the ones
+    # typed into the file. (The lede keeps its figure as a no-JS fallback.)
+    for tag in ('<meta property="og:description" content="',
+                '<meta name="description" content="'):
+        content = body.split(tag)[1].split('"')[0]
+        assert "216,151" not in content
+        assert "Bhopal onions" in content
+
+
+def test_a_quote_in_a_name_cannot_break_out_of_the_attribute(conn):
+    import app as application
+    page = application._meta('<meta property="og:title" content="old">',
+                             "og:title", 'He said "hi" & left')
+    assert 'content="He said &quot;hi&quot; &amp; left">' in page
+
+
+def test_the_files_own_card_names_no_market():
+    """The tags in index.html are the fallback for a database with no curves.
+    A market name baked in there is a claim that goes stale the night a
+    stronger curve lands, and the file is also what a `git clone` reader
+    sees."""
+    head = (ROOT / "web" / "index.html").read_text(encoding="utf-8").split("</head>")[0]
+    for name in ("Ernakulam", "Kolkata", "Bhopal", "Port Blair"):
+        assert name not in head
+
+
+def test_the_hero_in_the_file_names_no_market_either():
+    """app.js replaces it on load, but a scraper and a no-JS visitor read the
+    file."""
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    hero = html.split('id="hero"')[1].split("</h1>")[0]
+    assert "Ernakulam" not in hero and "onions" not in hero

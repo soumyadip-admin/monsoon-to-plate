@@ -4,10 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Monsoon to Plate — how long rain takes to reach a price</title>
-<meta name="description" content="62 years of rainfall at Indian market coordinates, joined to 216,151 food prices. The background is the data: scrub a month and the sky shows the rain that actually fell.">
+<!-- description, og:title and og:description are all rewritten per request by
+     the / route, which names the market the page is about to open on. These
+     are the fallback for a database that has no curves yet, so they name no
+     market: the backfill moves which one is strongest. -->
+<meta name="description" content="62 years of rainfall at Indian market coordinates, joined to the recorded price of what grows there. The background is the data: scrub a month and the sky shows the rain that actually fell.">
 <meta name="theme-color" content="#05070c">
-<meta property="og:title" content="Monsoon to Plate — rain falls in June, onions cost more in October">
-<meta property="og:description" content="62 years of ERA5 rainfall joined to 216,151 Indian food prices. Ernakulam onions peak 4 months after the rain, r = +0.42 on 118 months. And the background is the data.">
+<meta property="og:title" content="Monsoon to Plate — how long does rain take to reach a price?">
+<meta property="og:description" content="62 years of ERA5 rainfall measured at the exact coordinate of each Indian market, joined to the recorded price of what grows there. Every offset from zero to eight months is tested, and scored. And the background is the data.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Monsoon to Plate">
 <!-- Both rewritten to absolute URLs by the / route; scrapers reject a relative
@@ -16,7 +20,7 @@
 <meta property="og:image" content="/static/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Rain falls in June. Ernakulam's onions cost more in October. A 4-month lag, correlation +0.419 across 118 months, over a monsoon sky.">
+<meta property="og:image:alt" content="How long does rain take to reach a price? Sixty-two years of rainfall measured at the exact coordinate of each Indian market, joined to the recorded price of what grows there, over a dark monsoon sky.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌧️</text></svg>">
 <link rel="stylesheet" href="/static/css/app.css">
@@ -42,12 +46,15 @@
 
   <section class="hero">
     <p class="eyebrow">Rainfall → food prices · India · 1965–2026</p>
-    <h1 id="hero">Rain falls in June.<br>Ernakulam's onions cost more in&nbsp;<span
+    <!-- Replaced by app.js with the market it opens on. Kept neutral here
+         because the backfill moves that market, and a heading naming one is
+         wrong the moment a stronger curve lands. -->
+    <h1 id="hero">Rain falls in June.<br>The price moves in&nbsp;<span
       class="accent-price">October</span>.</h1>
     <p class="lede">
       This page joins <strong>62 years of rainfall</strong> measured at the exact coordinate of each
-      Indian market to <strong>216,151 recorded food prices</strong> from those same markets, then
-      measures how many months pass before the rain shows up in the price.
+      Indian market to <strong><span id="nPrices">216,151</span> recorded food prices</strong> from
+      those same markets, then measures how many months pass before the rain shows up in the price.
     </p>
 
     <div class="reading" id="reading">

@@ -288,6 +288,7 @@ web/og.png             link-preview card, 1200x630
 tools/coverage.py      rewrites the counts in this README from the database
 tests/test_pipeline.py offline tests, no network
 verify/sweep.mjs       headless browser sweep, 60 checks, dev only
+verify/card.mjs        renders verify/card.html to web/og.png, dev only
 .github/workflows/     two jobs: monthly prices, nightly weather + seed commit
 Procfile render.yaml   Render deployment
 ```

@@ -29,6 +29,37 @@ def confidence(r, n):
     return "strong" if n >= 60 and abs(r) >= threshold * 1.5 else "weak"
 
 
+# Tier weight, scaled past anything the rest of `rank` can reach. At a natural
+# 0/1/2 the gap between tiers is 1.0, which is exactly the range of |r|, so the
+# edge penalty below was enough on its own to drop a strong curve under a
+# flattering weak one.
+_TIER = {"strong": 20, "weak": 10}
+EDGE_PENALTY = 0.5
+
+
+def rank(confidence_, best_r, best_lag, max_lag=MAX_LAG):
+    """How much weight a curve can carry. Higher is better; the page opens on
+    the highest, and the share card quotes it.
+
+    Evidence first: a weak r = 0.62 on 32 months is a worse thing to lead with
+    than a strong r = 0.42 on 118, so the tier dominates and |r| only breaks
+    ties inside a tier.
+
+    A peak sitting on lag 0 or lag max_lag is docked, because those are the
+    ends of the search window and a maximum at the edge of a range is not
+    demonstrably a maximum: the real one may lie outside and the engine simply
+    clipped to the boundary. Left unpenalised, the page opened on Port Blair
+    onions, lag 8, r = -0.43 - an island group 1,300 km offshore that ships
+    its onions in.
+
+    web/js/app.js carries a copy of this, because the page ranks client-side
+    from data it already has rather than making another request. A test
+    asserts the two agree.
+    """
+    edge = EDGE_PENALTY if best_lag in (0, max_lag) else 0.0
+    return _TIER.get(confidence_, 0) + abs(best_r or 0.0) - edge
+
+
 def pearson(xs, ys):
     """Plain Pearson r. Returns None when the sample is degenerate."""
     n = len(xs)

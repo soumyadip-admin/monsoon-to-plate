@@ -9,9 +9,10 @@ Rain falls on a field. Months later your grocery bill changes. This measures the
 **[Open the live site →](https://monsoon-to-plate.onrender.com)**  — hosted on a free tier, so
 the first load after a quiet spell spends about 50 seconds waking up.
 
-![The page as it opens: "Rain falls in July. Patna's sugar (jaggery/gur) costs more in
-August." Lag 1 month, correlation +0.693, 89 months of data, confidence strong, over a dark
-monsoon sky.](docs/screenshot.jpg)
+![The page as it opens, over a dark monsoon sky: a headline naming the market with the
+strongest evidence in the database, the lag in months, the correlation, how many months
+of data are behind it, and a confidence badge. Which market that is moves as the backfill
+grows.](docs/screenshot.jpg)
 
 For every Indian market in the UN's food price database, it correlates **rainfall at that
 market's own coordinate** against **the price of each commodity N months later**, and keeps

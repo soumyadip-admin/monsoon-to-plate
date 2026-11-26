@@ -500,6 +500,100 @@ def test_the_readme_table_names_whatever_actually_survives(conn, tmp_path,
     assert "**Salt**" not in body
 
 
+# --- the findings section the page renders on the server ------------------
+
+def _spread(conn, commodity, markets, up, confidence="weak"):
+    """`markets` curves for one commodity, `up` of them pointing upward."""
+    for i in range(markets):
+        conn.execute("INSERT INTO lags VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (f"M{i}", commodity, "S", 9.0 + i, 76.0, 3,
+                      0.4 if i < up else -0.4, 100, "[]", confidence,
+                      "Retail", "KG"))
+    conn.commit()
+
+
+def test_findings_rank_by_how_surprising_they_are(conn, monkeypatch, tmp_path):
+    import app as application
+    _spread(conn, "Onions", 12, 12)        # unanimous
+    _spread(conn, "Rice", 12, 6)           # a coin toss
+    _spread(conn, "Wheat", 12, 10)         # somewhere between
+    monkeypatch.setattr(application, "MIN_MARKETS", 3)
+    order = [f["commodity"] for f in application.findings(conn)]
+    assert order == ["Onions", "Wheat", "Rice"]
+
+
+def test_a_commodity_in_too_few_markets_is_left_out(conn, monkeypatch, tmp_path):
+    """Eight markets all agreeing is p = 0.008 and happens by chance somewhere
+    in a list this long, so it is not worth printing."""
+    import app as application
+    _spread(conn, "Onions", 12, 12)
+    _spread(conn, "Saffron", 4, 4)
+    assert {f["commodity"] for f in application.findings(conn)} == {"Onions"}
+
+
+def test_the_section_names_only_what_clears_the_threshold(conn, monkeypatch,
+                                                          tmp_path):
+    import app as application
+    _spread(conn, "Onions", 14, 14)
+    _spread(conn, "Rice", 14, 7)
+    monkeypatch.setattr(application, "MIN_MARKETS", 3)
+    html = application.findings_html(conn)
+    assert "survives" in html
+    assert html.count('class="survives"') == 1
+    assert "Onions" in html and "Rice" in html         # every row is printed
+    assert "not as a significance claim" in html       # and so is the caveat
+
+
+def test_the_section_escapes_a_commodity_name(conn, monkeypatch, tmp_path):
+    """Names come out of the database and are written into HTML here, which is
+    the one place in the project that does that."""
+    import app as application
+    _spread(conn, "<script>alert(1)</script>", 12, 12)
+    monkeypatch.setattr(application, "MIN_MARKETS", 3)
+    html = application.findings_html(conn)
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_the_served_page_never_leaves_the_marker_behind(conn, monkeypatch,
+                                                        tmp_path):
+    """If the replacement ever silently misses, the comment ships to the
+    visitor and the section does not. Both halves are worth asserting."""
+    import app as application
+    _spread(conn, "Onions", 12, 12, confidence="strong")
+    monkeypatch.setattr(application, "MIN_MARKETS", 3)
+    body = _client(monkeypatch, tmp_path).get("/").get_data(as_text=True)
+    assert application.FINDINGS_MARKER not in body
+    assert 'id="finding"' in body
+
+
+def test_the_marker_is_still_in_the_file_to_be_replaced():
+    """The other direction: somebody tidying index.html removes the comment,
+    the replacement becomes a no-op, and the section quietly disappears."""
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    import app as application
+    assert html.count(application.FINDINGS_MARKER) == 1
+
+
+def test_a_database_with_no_curves_drops_the_section_not_the_page(
+        conn, monkeypatch, tmp_path):
+    """A first deploy mid-build must still serve a page."""
+    import app as application
+    r = _client(monkeypatch, tmp_path).get("/")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert application.FINDINGS_MARKER not in body
+    assert 'id="finding"' not in body
+
+
+def test_the_page_and_the_readme_use_the_same_cutoff():
+    """Two copies of the same rule, in app.py and tools/coverage.py. They
+    disagreeing would mean the site and the repo claim different things."""
+    import app as application
+    import tools.coverage as cov
+    assert application.MIN_MARKETS == cov.MIN_MARKETS
+
+
 # --- what a wrong address and a scanner get -------------------------------
 # A portfolio link gets pasted into places that mangle it, and a public URL
 # gets scanned. Neither should be the moment the site stops looking finished.

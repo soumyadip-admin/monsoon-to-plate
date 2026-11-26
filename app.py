@@ -252,6 +252,98 @@ def card_text(conn):
     return title, desc
 
 
+# Below this many markets a sign test says nothing, so the commodity is not
+# listed rather than listed with a meaningless p. Kept the same as the figure
+# tools/coverage.py uses for the README, so the page and the repo agree.
+MIN_MARKETS = 10
+FINDINGS_MARKER = "<!--FINDINGS-->"
+
+
+def findings(conn):
+    """Per commodity: markets, how many agree on direction, and the p for that.
+
+    The page spends its whole length showing one market and one commodity at a
+    time, which demonstrates a method and states no result. This is the
+    result - and stating it honestly means printing every commodity that was
+    tried, not the one that came out best.
+    """
+    rows = conn.execute("""
+        SELECT commodity,
+               COUNT(*) AS n,
+               SUM(CASE WHEN best_r > 0 THEN 1 ELSE 0 END) AS up
+        FROM lags
+        GROUP BY commodity
+        HAVING n >= ?
+    """, (MIN_MARKETS,)).fetchall()
+    out = [{"commodity": r["commodity"], "n": r["n"], "up": r["up"],
+            "agree": max(r["up"], r["n"] - r["up"]),
+            "way": "up" if r["up"] >= r["n"] - r["up"] else "down",
+            "p": lagmod.sign_test(r["up"], r["n"])}
+           for r in rows]
+    return sorted(out, key=lambda d: d["p"])
+
+
+def findings_html(conn):
+    """The findings section, built as a string of escaped HTML.
+
+    Server-rendered rather than fetched: it is the one part of the page that
+    should still be there with JavaScript switched off, because it is the part
+    that says what the project found.
+    """
+    rows = findings(conn)
+    if not rows:
+        return ""
+    cutoff = 0.05 / len(rows)
+    survivors = [r for r in rows if r["p"] < cutoff]
+
+    def fmt(p):
+        return "1" if p >= 0.999 else f"{p:.0e}".replace("e-0", "e−").replace("e-", "e−")
+
+    body = [
+        '<section class="finding" id="finding">',
+        "<h2>What survives being looked for</h2>",
+        f"<p class=\"lede\">Testing {len(rows)} commodities is {len(rows)} chances to find "
+        f"something, so the bar moves with the number of tries. Each market is its own "
+        f"price series; the lag is chosen by the size of the correlation, which inflates "
+        f"its magnitude but not its sign. So the question is how many markets agree on the "
+        f"<em>direction</em>, against a Bonferroni threshold of "
+        f"0.05&nbsp;/&nbsp;{len(rows)}&nbsp;=&nbsp;{fmt(cutoff)}.</p>",
+        '<table class="finding-table">',
+        "<thead><tr><th>Commodity</th><th>Markets</th><th>Agree</th>"
+        "<th>p</th><th></th></tr></thead><tbody>",
+    ]
+    # Fragments built outside the f-strings: a backslash inside an f-string
+    # expression is a syntax error before Python 3.12, and this has to run on
+    # 3.11 too.
+    row_open, badge = '<tr class="survives">', '<span class="badge strong">survives</span>'
+    num = '<td class="num">'
+    for r in rows:
+        survives = r["p"] < cutoff
+        body.append(
+            (row_open if survives else "<tr>")
+            + f"<td>{escape(r['commodity'])}</td>"
+            + num + f"{r['n']}</td>"
+            + num + f"{r['agree']} {escape(r['way'])}</td>"
+            + num + f"{fmt(r['p'])}</td>"
+            + "<td>" + (badge if survives else "") + "</td></tr>")
+    body.append("</tbody></table>")
+    if survivors:
+        named = ", ".join(escape(s["commodity"]) for s in survivors)
+        body.append(
+            f"<p class=\"finding-note\"><strong>{named}</strong> clears it. Everything else in "
+            f"the table is a coin landing where coins land, and printing all "
+            f"{len(rows)} rows rather than the best one is the only honest way to show "
+            f"that. Neighbouring markets share weather and onions travel by road, so these "
+            f"are not independent trials — read the number as <em>this is not an artefact "
+            f"of how the lag was chosen</em>, not as a significance claim.</p>")
+    else:
+        body.append('<p class="finding-note">Nothing clears it yet. With the backfill still '
+                    'running that is the expected answer, and saying so is the point of '
+                    'the table.</p>')
+    body.append("</section>")
+    return "\n".join(body)
+
+
 def _meta(page, prop, value, attr="property"):
     """Replace one meta tag's content, leaving the rest of the file alone."""
     marker = f'<meta {attr}="{prop}" content="'
@@ -291,6 +383,11 @@ def index():
         page = _meta(page, "og:title", text[0])
         page = _meta(page, "og:description", text[1])
         page = _meta(page, "description", text[1], attr="name")
+    try:
+        section = findings_html(_conn())
+    except sqlite3.OperationalError:
+        section = ""         # a half-built database drops the section, not the page
+    page = page.replace(FINDINGS_MARKER, section)
     return Response(page, mimetype="text/html")
 
 

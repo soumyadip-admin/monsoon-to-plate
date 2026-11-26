@@ -36,11 +36,11 @@ nightly job runs, so they do not go stale as the backfill grows.
 <!-- status:start -->
 | Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
 | Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
-| Coordinates cached | 48 of 168 — the rest is a rate-limited backfill, see below |
+| Coordinates cached | 55 of 168 — the rest is a rate-limited backfill, see below |
 | Lag curves | 980 over 48 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 160 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
+| Tests | 168 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
 | Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -52,7 +52,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 That is the whole thing, from an empty clone to a working site. To grow it past the
-<!-- shipped:start -->48<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+<!-- shipped:start -->55<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
 `.venv/bin/python analysis/lag.py` — see the rate limit below.
 
 `python app.py` also works, but that is Flask's development server. `Procfile` and
@@ -74,7 +74,7 @@ database from scratch.
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
-| Weather | `data/weather-seed.csv.gz`, committed — 35,616 month-rows, 276 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 40,810 month-rows, 276 KB | instant |
 <!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
 | Lag curves | arithmetic over the two tables above | ~8 s |
@@ -222,7 +222,7 @@ Prices are de-trended before correlating, so decades of inflation cannot manufac
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
 <!-- tiers:start -->
-Over the 48 coordinates cached so far, 616 pairs scored `noise`, 255 `weak` and 109 `strong`.
+Over the 55 coordinates cached so far, 616 pairs scored `noise`, 255 `weak` and 109 `strong`.
 <!-- tiers:end -->
 <!-- onions:start -->
 The closest thing here to a real finding is onions. 48 markets have an onion curve and 46 of

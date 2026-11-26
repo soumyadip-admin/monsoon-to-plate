@@ -3,7 +3,7 @@
  * whole scroll. Nothing is posed - no market is selected, no month is set, so
  * what lands in the file is whatever the ranking opens on that day.
  *
- *   BASE=http://127.0.0.1:8080 OUT=/home/user/workspace node shot.mjs
+ *   BASE=http://127.0.0.1:8080 OUT=shots node shot.mjs
  */
 import puppeteer from "puppeteer";
 

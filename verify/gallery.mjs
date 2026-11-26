@@ -10,7 +10,7 @@
  * over about three seconds, and a picture taken before that is of a dark grey
  * rectangle.
  *
- *   BASE=http://127.0.0.1:8000 OUT=/home/user/workspace/screenshots node gallery.mjs
+ *   BASE=http://127.0.0.1:8000 OUT=shots-gallery node gallery.mjs
  */
 import puppeteer from "puppeteer";
 import { mkdir } from "node:fs/promises";

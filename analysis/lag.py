@@ -10,6 +10,7 @@ de-trended before correlating, which removes most of that drift, but this
 still does not demonstrate causation.
 """
 import json
+import math
 import sys
 from statistics import mean
 
@@ -58,6 +59,32 @@ def rank(confidence_, best_r, best_lag, max_lag=MAX_LAG):
     """
     edge = EDGE_PENALTY if best_lag in (0, max_lag) else 0.0
     return _TIER.get(confidence_, 0) + abs(best_r or 0.0) - edge
+
+
+def sign_test(positive, total):
+    """Two-sided p for a split this lopsided if each direction were a coin flip.
+
+    Scoring one curve says whether that market's prices move with its rain.
+    Forty-six of forty-eight markets moving the *same* way says something the
+    individual r values cannot, and this is the arithmetic for how surprised
+    to be.
+
+    The sign is the right thing to test. `curve` picks the lag with the
+    largest |r|, which inflates the magnitude of every r it reports - nine
+    tries at a maximum - but it does not prefer a positive one to a negative
+    one. So under the null the sign really is a coin flip, even though the
+    size is not.
+
+    What this does not buy is independence. Neighbouring markets share
+    weather, and onions move between them by road, so forty-eight markets are
+    not forty-eight experiments. Read a very small p as "this is not an
+    artefact of how the lag was chosen", not as a significance claim.
+    """
+    if total <= 0:
+        return 1.0
+    lopsided = max(positive, total - positive)
+    tail = sum(math.comb(total, i) for i in range(lopsided, total + 1))
+    return min(1.0, 2 * tail / 2 ** total)
 
 
 def pearson(xs, ys):

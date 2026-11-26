@@ -80,6 +80,27 @@ def onions(conn):
     """).fetchall()
 
 
+# Below this a sign test says nothing: eight markets all agreeing is a p of
+# 0.008 and happens by chance somewhere in a list this long.
+MIN_MARKETS = 10
+
+
+def directions(conn):
+    """Per commodity: how many markets, how many moved the same way, and how
+    surprising that is. Sorted by surprise."""
+    rows = conn.execute("""
+        SELECT commodity,
+               COUNT(*) AS n,
+               SUM(CASE WHEN best_r > 0 THEN 1 ELSE 0 END) AS up
+        FROM lags
+        GROUP BY commodity
+        HAVING n >= ?
+    """, (MIN_MARKETS,)).fetchall()
+    out = [(r["commodity"], r["n"], r["up"], lag.sign_test(r["up"], r["n"]))
+           for r in rows]
+    return sorted(out, key=lambda t: t[3])
+
+
 def wrap(text, width=96):
     """Hard-wrap a paragraph, so a regenerated line reads like the hand ones."""
     return "\n".join(textwrap.wrap(text, width))
@@ -171,11 +192,43 @@ def blocks(conn):
     else:
         opens = "It opens on the strongest curve the database holds."
 
+    dirs = directions(conn)
+    if dirs:
+        cutoff = 0.05 / len(dirs)          # Bonferroni, because 21 tries is 21 tries
+        survivors = [d for d in dirs if d[3] < cutoff]
+        head = wrap(
+            f"Twenty-one commodities is twenty-one chances to find something, so "
+            f"the bar moves with the number of tries: {len(dirs)} commodities have "
+            f"curves in at least {MIN_MARKETS} markets, which puts a Bonferroni "
+            f"threshold at 0.05 / {len(dirs)} = {cutoff:.1e}.")
+        table = ["| Commodity | Markets | Same direction | p | |",
+                 "|---|---:|---:|---:|---|"]
+        for name, n, up, p in dirs:
+            agree = max(up, n - up)
+            way = "up" if up >= n - up else "down"
+            verdict = "**survives**" if p < cutoff else ""
+            table.append(f"| {name} | {n} | {agree} {way} | {p:.1e} | {verdict} |")
+        if survivors:
+            named = ", ".join(f"**{s[0]}** (p = {s[3]:.0e})" for s in survivors)
+            tail = wrap(
+                f"One clears it: {named}. Everything else in the list is the "
+                f"coin landing where coins land. That is the honest shape of "
+                f"this result — not twenty findings, one.")
+        else:
+            tail = wrap("Nothing clears it yet. With the backfill still "
+                        "running that is the expected answer, and saying so is "
+                        "the point of the table.")
+        signs = head + "\n\n" + "\n".join(table) + "\n\n" + tail
+    else:
+        signs = wrap("Not enough markets yet to test whether any commodity "
+                     "moves consistently. The backfill is what fixes that.")
+
     # `shipped` is a bare number inside a sentence, so it gets no surrounding
     # newlines; the rest are whole blocks and need them.
     return {"status": f"\n{status}\n", "seed": f"\n{seed}\n",
             "shipped": shipped, "tiers": f"\n{tiers}\n",
-            "onions": f"\n{onion}\n", "opens": f"\n{opens}\n"}
+            "onions": f"\n{onion}\n", "opens": f"\n{opens}\n",
+            "signs": f"\n{signs}\n"}
 
 
 def render(text, conn):

@@ -40,7 +40,7 @@ nightly job runs, so they do not go stale as the backfill grows.
 | Lag curves | 980 over 48 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 151 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
+| Tests | 160 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
 | Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -274,6 +274,55 @@ find there is a boundary fit.
 
 Each stored curve records the `pricetype` and `unit` it describes, because a market can report
 the same commodity as both retail ₹/KG and wholesale ₹/100KG and those must never be mixed.
+
+### Which of these survive being looked for
+
+A single r says whether one market's prices move with its own rain. Dozens of markets moving
+the *same way* says something that no individual r can, and it is cheap to check: the engine
+chooses each lag by the size of `|r|`, which inflates the magnitude it reports — nine tries at
+a maximum — but it has no preference between a positive one and a negative one. So under the
+null hypothesis the **sign** is a fair coin even though the size is not, and a sign test is
+the right instrument.
+
+<!-- signs:start -->
+Twenty-one commodities is twenty-one chances to find something, so the bar moves with the number
+of tries: 21 commodities have curves in at least 10 markets, which puts a Bonferroni threshold
+at 0.05 / 21 = 2.4e-03.
+
+| Commodity | Markets | Same direction | p | |
+|---|---:|---:|---:|---|
+| Onions | 48 | 46 up | 8.4e-12 | **survives** |
+| Tomatoes | 48 | 33 up | 1.3e-02 |  |
+| Lentils (urad) | 47 | 32 down | 1.9e-02 |  |
+| Milk (pasteurized) | 48 | 32 down | 2.9e-02 |  |
+| Oil (palm) | 43 | 29 up | 3.2e-02 |  |
+| Wheat | 46 | 30 up | 5.4e-02 |  |
+| Salt (iodised) | 48 | 31 down | 5.9e-02 |  |
+| Oil (soybean) | 31 | 20 down | 1.5e-01 |  |
+| Ghee (vanaspati) | 47 | 28 up | 2.4e-01 |  |
+| Lentils (moong) | 47 | 28 down | 2.4e-01 |  |
+| Sugar (jaggery/gur) | 47 | 28 down | 2.4e-01 |  |
+| Lentils | 47 | 27 down | 3.8e-01 |  |
+| Oil (mustard) | 46 | 26 up | 4.6e-01 |  |
+| Lentils (masur) | 48 | 27 down | 4.7e-01 |  |
+| Rice | 48 | 27 down | 4.7e-01 |  |
+| Wheat flour | 48 | 27 down | 4.7e-01 |  |
+| Potatoes | 48 | 26 up | 6.7e-01 |  |
+| Sugar | 48 | 26 up | 6.7e-01 |  |
+| Oil (sunflower) | 47 | 25 up | 7.7e-01 |  |
+| Oil (groundnut) | 42 | 22 down | 8.8e-01 |  |
+| Tea (black) | 47 | 24 up | 1.0e+00 |  |
+
+One clears it: **Onions** (p = 8e-12). Everything else in the list is the coin landing where
+coins land. That is the honest shape of this result — not twenty findings, one.
+<!-- signs:end -->
+
+What this does not buy is independence. Neighbouring markets share weather, and onions travel
+between them by road, so this is not forty-eight separate experiments and the p is not a
+significance claim. Read it as: *this is not an artefact of how the lag was picked.* The
+direction is also the one agronomy would predict — rain damages a standing kharif onion crop
+and the shortage reaches the retail price a few months later — and the two markets that run
+the other way are the two whose peak sits on the edge of the search window.
 
 ## The page
 

@@ -449,6 +449,57 @@ def _client(monkeypatch, tmp_path):
     return application.app.test_client()
 
 
+# --- how surprised to be by a direction -----------------------------------
+
+@pytest.mark.parametrize("up,total,expected", [
+    (5, 10, 1.0),                 # as even as it gets
+    (10, 10, 2 / 2 ** 10),        # all one way
+    (0, 10, 2 / 2 ** 10),         # all the other way, same surprise
+    (9, 10, 22 / 2 ** 10),        # 2 * (10 + 1) / 1024
+    (0, 0, 1.0),                  # nothing to say about nothing
+    (1, 1, 1.0),                  # one market is not evidence
+])
+def test_sign_test_against_hand_arithmetic(up, total, expected):
+    assert lag.sign_test(up, total) == pytest.approx(expected)
+
+
+def test_sign_test_is_symmetric_and_bounded():
+    for n in range(1, 30):
+        for k in range(n + 1):
+            p = lag.sign_test(k, n)
+            assert 0 < p <= 1.0
+            assert p == pytest.approx(lag.sign_test(n - k, n))
+
+
+def test_the_onion_split_is_the_number_quoted():
+    """46 of 48 is the figure the README leads on, so pin the arithmetic."""
+    assert lag.sign_test(46, 48) == pytest.approx(8.363e-12, rel=1e-3)
+
+
+def test_the_readme_table_names_whatever_actually_survives(conn, tmp_path,
+                                                           monkeypatch):
+    """The generated block must follow the database, not a memory of it."""
+    import tools.coverage as cov
+    monkeypatch.setattr(cov, "MIN_MARKETS", 3)
+    # one commodity every market agrees on, one that is a coin toss
+    for i in range(12):
+        conn.execute("INSERT INTO lags VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (f"M{i}", "Onions", "S", 9.0 + i, 76.0, 3, 0.4, 100,
+                      "[]", "strong", "Retail", "KG"))
+        conn.execute("INSERT INTO lags VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (f"M{i}", "Salt", "S", 9.0 + i, 76.0, 3,
+                      0.4 if i % 2 else -0.4, 100, "[]", "weak", "Retail", "KG"))
+    conn.commit()
+    rows = {d[0]: d for d in cov.directions(conn)}
+    assert rows["Onions"][1:3] == (12, 12)
+    assert rows["Onions"][3] == pytest.approx(2 / 2 ** 12)
+    assert rows["Salt"][3] == pytest.approx(1.0)
+    body = cov.blocks(conn)["signs"]
+    assert "**Onions**" in body and "survives" in body
+    assert "Salt | 12" in body
+    assert "**Salt**" not in body
+
+
 # --- what a wrong address and a scanner get -------------------------------
 # A portfolio link gets pasted into places that mangle it, and a public URL
 # gets scanned. Neither should be the moment the site stops looking finished.
@@ -1363,6 +1414,7 @@ def _readme_skeleton():
             "past the <!-- shipped:start -->0<!-- shipped:end --> coordinates\n"
             "<!-- tiers:start -->\nold\n<!-- tiers:end -->\n"
             "<!-- onions:start -->\nold\n<!-- onions:end -->\n"
+            "<!-- signs:start -->\nold\n<!-- signs:end -->\n"
             "<!-- opens:start -->\nold\n<!-- opens:end -->\n"
             "Prose below that nothing may touch.\n")
 

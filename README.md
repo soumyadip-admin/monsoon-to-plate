@@ -133,10 +133,10 @@ discover after announcing a link. Measured:
 | `bootstrap.py`, empty clone to a servable database | **186 MB** worst of four runs |
 | gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **113 MB** worst of four |
 
-Measured four times from a fresh clone, once at 16 coordinates and three times at 26 — 186,
-180, 169 and 161 MB to build, 108, 113, 107 and 112 MB to serve. Both figures above are the
-worst of the four, because the claim being made is that it fits. The spread is the parse,
-rather than the coverage:
+Measured five times from a fresh clone — once at 16 coordinates, three times at 26 and once
+at 37 — 186, 181, 180, 169 and 161 MB to build, 114, 113, 112, 108 and 107 MB to serve. Both
+figures above are the worst of the five, because the claim being made is that it fits. The
+spread is the parse, rather than the coverage:
 neither figure tracks how many markets are in the database. The build's peak is the
 216,151-row WFP parse, which
 is a fixed cost: `lag.build` walks one market/commodity pair at a time and never holds the

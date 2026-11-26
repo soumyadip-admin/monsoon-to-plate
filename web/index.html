@@ -180,7 +180,9 @@
 
 <script type="module" src="/static/js/app.js"></script>
 <noscript>
-  <div class="err" style="display:block">
+  <!-- A class, not a style attribute: the Content-Security-Policy the server
+       sends is style-src 'self', which blocks inline styles outright. -->
+  <div class="err err-shown">
     This page animates 62 years of rainfall, so it needs JavaScript. The underlying data is
     available without it at <a href="/api/markets">/api/markets</a>.
   </div>

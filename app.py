@@ -44,8 +44,19 @@ def _no_database(err):
                     "hint": f"expected at {db.DB_PATH}"}), 503
 
 
+# Everything the page loads comes from this origin: three ES modules, one
+# stylesheet, one PNG, and a favicon that is an inline SVG data URI. So the
+# policy can be as tight as it reads. `data:` is there for that favicon alone.
+# No inline script and no inline style, which is why the noscript box carries
+# a class rather than a style attribute.
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
+       "script-src 'self'; connect-src 'self'; font-src 'self'; "
+       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+       "form-action 'none'")
+
+
 @app.after_request
-def _cors(resp):
+def _headers(resp):
     # The front end is served from a different origin while developing, and
     # these routes are public read-only data anyway.
     resp.headers["Access-Control-Allow-Origin"] = "*"
@@ -55,7 +66,67 @@ def _cors(resp):
         resp.headers["Cache-Control"] = "public, max-age=3600"
     else:
         resp.headers["Cache-Control"] = "no-store"
+    # Nothing here is authenticated and nothing here writes, so these are not
+    # load-bearing. They are set because a site with a public URL gets scanned,
+    # and the cost of being correct about it is four lines.
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = ("geolocation=(), microphone=(), "
+                                          "camera=(), interest-cohort=()")
     return resp
+
+
+@app.errorhandler(404)
+def _not_found(_err):
+    """A wrong URL should look like the rest of the site, not like 1996.
+
+    Flask's default is unstyled Times New Roman, and the likeliest way anyone
+    sees it is a stale link from somewhere else - which is exactly the moment
+    to look deliberate and offer the way back.
+    """
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "no such route", "path": request.path,
+                        "routes": ["/api/markets", "/api/series/<market>/<commodity>",
+                                   "/api/lag/<commodity>", "/api/prices",
+                                   "/api/commodities", "/api/states",
+                                   "/api/weather", "/health"]}), 404
+    return Response(_page("404", "No such page",
+                          "That address does not exist here. The map of "
+                          "rainfall and prices is on the front page."),
+                    status=404, mimetype="text/html")
+
+
+@app.errorhandler(500)
+def _server_error(_err):
+    return Response(_page("500", "Something broke",
+                          "That is on us, not on you. The front page should "
+                          "still work."),
+                    status=500, mimetype="text/html")
+
+
+def _page(code, title, body):
+    """A minimal page in the site's own colours, with no JavaScript at all."""
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(code)} — Monsoon to Plate</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🌧️</text></svg>">
+</head>
+<body class="plain">
+<main class="shell">
+  <p class="eyebrow">{escape(code)}</p>
+  <h1>{escape(title)}</h1>
+  <p class="lede">{escape(body)}</p>
+  <p><a class="chip" href="/">Back to the front page</a>
+     <a class="chip" href="/api/markets">The data</a></p>
+</main>
+</body>
+</html>
+"""
 
 
 def _conn():

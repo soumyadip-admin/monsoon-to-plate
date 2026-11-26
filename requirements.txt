@@ -1,3 +1,8 @@
-flask>=3.0
-requests>=2.31
-gunicorn>=21.2
+# Upper bounds on purpose. Nobody is watching this build: Render reinstalls
+# from scratch on every deploy, and the scheduled job runs unattended at two in
+# the morning. A major release landing in between should not be the thing that
+# takes the site down, and `>=` alone would let exactly that happen. Patch and
+# minor releases, including security ones, still come through.
+flask>=3.0,<4
+requests>=2.31,<3
+gunicorn>=21.2,<28

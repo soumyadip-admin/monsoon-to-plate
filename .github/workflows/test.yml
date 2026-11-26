@@ -1,0 +1,86 @@
+name: tests
+
+# Offline only, and deliberately so. This is the workflow the badge in the
+# README points at, so it has to be honest about the code and nothing else:
+# no network, no HDX, no Open-Meteo, no rate limit. A red badge should mean
+# "the code is broken", never "somebody else's server had a bad morning".
+# The live end of things is checked separately, by deploy-check.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12.6 is what render.yaml pins, so that one is the deploy target.
+        # The others are there to catch anything that depends on a version.
+        python: ['3.11', '3.12', '3.13']
+    name: pytest (python ${{ matrix.python }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest tests/ -q
+
+  hygiene:
+    runs-on: ubuntu-latest
+    name: hygiene
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The database is 70 MB and the virtualenv is bigger. Both have been
+      # committed by accident in other projects; here it would be a 70 MB
+      # clone for everyone who ever looks at the repo.
+      - name: Nothing enormous, and nothing that should have been ignored
+        run: |
+          git ls-files -z | xargs -0 ls -l | awk '$5 > 2000000 {print; found=1}
+            END {if (found) {print "a tracked file is over 2 MB"; exit 1}}'
+          for f in data/monsoon.db .venv/x __pycache__/x.pyc .env verify/node_modules; do
+            git check-ignore -q "$f" || { echo "$f is not ignored"; exit 1; }
+          done
+          test -z "$(git ls-files | grep -E '^(\.venv|node_modules)/' )" || exit 1
+
+      # Every image the README points at has to exist, or GitHub renders a
+      # broken-image icon at the top of the page a recruiter just opened.
+      - name: Every link to a file in the README resolves
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+          t = pathlib.Path("README.md").read_text()
+          refs = re.findall(r'\[[^\]]*\]\(([^)\s]+)\)', t)
+          local = [r for r in refs
+                   if not r.startswith(("http://", "https://", "#", "mailto:"))]
+          missing = [r for r in local if not pathlib.Path(r.split("#")[0]).exists()]
+          print(f"{len(local)} local references, {len(missing)} missing")
+          if missing:
+              print(missing)
+              sys.exit(1)
+          PY
+
+      - name: The shell the scheduled job runs is valid
+        run: bash -n .github/publish-db.sh
+
+      - name: No merge conflict markers, no stray debugging
+        run: |
+          ! git ls-files -z | xargs -0 grep -lE '^(<<<<<<<|>>>>>>>|=======)$' 2>/dev/null
+          ! git ls-files -z -- '*.py' | xargs -0 grep -nE 'breakpoint\(\)|pdb\.set_trace' 2>/dev/null

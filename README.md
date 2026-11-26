@@ -1,5 +1,9 @@
 # Monsoon to Plate
 
+[![tests](https://github.com/soumyadip-admin/monsoon-to-plate/actions/workflows/test.yml/badge.svg)](https://github.com/soumyadip-admin/monsoon-to-plate/actions/workflows/test.yml)
+[![deploy check](https://github.com/soumyadip-admin/monsoon-to-plate/actions/workflows/deploy-check.yml/badge.svg)](https://github.com/soumyadip-admin/monsoon-to-plate/actions/workflows/deploy-check.yml)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 Rain falls on a field. Months later your grocery bill changes. This measures the gap.
 
 **[Open the live site →](https://monsoon-to-plate.onrender.com)**  — hosted on a free tier, so
@@ -32,11 +36,11 @@ nightly job runs, so they do not go stale as the backfill grows.
 <!-- status:start -->
 | Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
 | Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
-| Coordinates cached | 37 of 168 — the rest is a rate-limited backfill, see below |
+| Coordinates cached | 48 of 168 — the rest is a rate-limited backfill, see below |
 | Lag curves | 773 over 38 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 142 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
+| Tests | 151 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
 | Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -48,7 +52,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 That is the whole thing, from an empty clone to a working site. To grow it past the
-<!-- shipped:start -->37<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+<!-- shipped:start -->48<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
 `.venv/bin/python analysis/lag.py` — see the rate limit below.
 
 `python app.py` also works, but that is Flask's development server. `Procfile` and
@@ -70,7 +74,7 @@ database from scratch.
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
-| Weather | `data/weather-seed.csv.gz`, committed — 27,454 month-rows, 212 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 35,616 month-rows, 212 KB | instant |
 <!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
 | Lag curves | arithmetic over the two tables above | ~8 s |
@@ -218,7 +222,7 @@ Prices are de-trended before correlating, so decades of inflation cannot manufac
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
 <!-- tiers:start -->
-Over the 37 coordinates cached so far, 481 pairs scored `noise`, 205 `weak` and 87 `strong`.
+Over the 48 coordinates cached so far, 481 pairs scored `noise`, 205 `weak` and 87 `strong`.
 <!-- tiers:end -->
 <!-- onions:start -->
 The closest thing here to a real finding is onions. 38 markets have an onion curve and 36 of
@@ -343,6 +347,14 @@ works, but it is also the single most recognisable template on a portfolio site.
 - **Keyboard and screen reader.** Skip link, space bar toggles playback, the scrubber is a real
   `<input type=range>`, the charts have text alternatives.
 - **No horizontal overflow at 320, 390, 768 or 1440 px**, verified rather than assumed.
+- **A wrong address gets the site's own 404**, in the same palette with a way back, rather
+  than Flask's unstyled default — and anything under `/api/` gets JSON instead, because an
+  HTML 404 is a parse error at the far end. Both are tested.
+- **The security headers are real rather than decorative.** `Content-Security-Policy` is
+  `default-src 'self'` with no `unsafe-inline` and no `unsafe-eval`, which it can afford to
+  be because the page has no inline script and no inline style — including the noscript
+  box, which carries a class instead of a `style=` attribute for exactly that reason. A test
+  asserts the policy has no escape hatch, and a second asserts the page still deserves it.
 
 Verified headless in Chrome (puppeteer, SwiftShader) by two harnesses, both in the repo and
 both run against a database rebuilt by `bootstrap.py` from a fresh clone — so what is
@@ -397,7 +409,9 @@ verify/fifteen.mjs     fifteen crops, driest month vs wettest, 255 checks, dev o
 verify/card.mjs        renders verify/card.html to web/og.png, dev only
 verify/shot.mjs        screenshots the page as a visitor meets it, dev only
 verify/gallery.mjs     the set of screenshots worth showing people, dev only
-.github/workflows/     two jobs: monthly prices, nightly weather; both publish and commit
+.github/workflows/test.yml          pytest on 3.11/3.12/3.13 + repo hygiene, offline
+.github/workflows/deploy-check.yml  weekly: does a real deploy still build and serve
+.github/workflows/refresh.yml       monthly prices, nightly weather; both publish and commit
 Procfile render.yaml   Render deployment
 ```
 

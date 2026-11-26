@@ -1,0 +1,93 @@
+name: deploy check
+
+# Does the thing Render does, on a clean runner, and then actually asks the
+# site a question.
+#
+# Separate from tests.yml on purpose. This one reaches HDX, so it can go red
+# because somebody else's server is having a bad morning rather than because
+# the code is wrong - which is fine for a weekly check you read, and not fine
+# for the badge at the top of the README.
+#
+# What it is really watching for is the slow failure: WFP changing a column
+# name, moving the dataset, or retiring the resource. That would not break the
+# running site, which serves a database built months ago - it would break the
+# next deploy, quietly, at the worst possible moment. Finding out on a Sunday
+# is better than finding out while somebody is looking.
+
+on:
+  schedule:
+    - cron: '0 7 * * 0'        # Sunday morning
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:                     # only when something that could break it moved
+      - 'bootstrap.py'
+      - 'db.py'
+      - 'ingest/**'
+      - 'analysis/**'
+      - 'app.py'
+      - 'requirements*.txt'
+      - 'render.yaml'
+      - '.github/workflows/deploy-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-serve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.6'      # the version render.yaml pins
+          cache: pip
+
+      # Exactly render.yaml's buildCommand, with the artifact skipped so that
+      # what gets exercised is the reassembly - the route that has to work on
+      # a first deploy, and the only one that touches HDX.
+      - name: pip install -r requirements.txt
+        run: pip install -r requirements.txt
+
+      - name: python bootstrap.py
+        run: python bootstrap.py --no-artifact
+
+      - name: It built something worth serving
+        run: |
+          python - <<'PY'
+          import sqlite3, sys
+          c = sqlite3.connect("data/monsoon.db")
+          n = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+               for t in ("prices", "weather", "lags")}
+          print(n)
+          if n["prices"] < 100_000 or n["weather"] < 10_000 or n["lags"] < 100:
+              sys.exit(f"thin database: {n}")
+          PY
+
+      # Start it the way the Procfile does and ask it real questions, because
+      # a database that exists is not the same as a site that answers.
+      - name: Serve it and ask it something
+        run: |
+          pip install -r requirements-dev.txt
+          gunicorn app:app --bind 127.0.0.1:8000 --workers 2 --threads 4 \
+                   --timeout 60 --daemon --pid gunicorn.pid
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          set -e
+          curl -fsS http://127.0.0.1:8000/health | tee /dev/stderr | grep -q '"ok": *true'
+          curl -fsS -o /dev/null http://127.0.0.1:8000/
+          curl -fsS -o /dev/null http://127.0.0.1:8000/api/markets
+          curl -fsS -o /dev/null http://127.0.0.1:8000/static/og.png
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/nope)" = 404
+          echo "the site answered"
+          kill "$(cat gunicorn.pid)"
+
+      - name: Tests, against the database this build produced
+        run: python -m pytest tests/ -q
+
+      - name: The README's numbers still match the database
+        run: |
+          python tools/coverage.py
+          git diff --exit-code -- README.md

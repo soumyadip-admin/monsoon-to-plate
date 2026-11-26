@@ -2,6 +2,7 @@
 import gzip
 import io
 import json
+import re
 import sys
 import types
 import urllib.error
@@ -446,6 +447,68 @@ def _client(monkeypatch, tmp_path):
     import app as application
     monkeypatch.setattr(application.db, "DB_PATH", tmp_path / "test.db")
     return application.app.test_client()
+
+
+# --- what a wrong address and a scanner get -------------------------------
+# A portfolio link gets pasted into places that mangle it, and a public URL
+# gets scanned. Neither should be the moment the site stops looking finished.
+
+def test_a_wrong_page_is_the_sites_own_404(conn, monkeypatch, tmp_path):
+    """Flask's default is unstyled Times New Roman on white, which is a poor
+    thing for a stale link to lead to."""
+    r = _client(monkeypatch, tmp_path).get("/no-such-page")
+    assert r.status_code == 404
+    body = r.get_data(as_text=True)
+    assert "text/html" in r.headers["Content-Type"]
+    assert "No such page" in body
+    assert '/static/css/app.css' in body        # it is styled like the site
+    assert 'href="/"' in body                   # and offers the way back
+    assert "Not Found" not in body              # not Flask's default
+
+
+def test_a_wrong_api_route_answers_in_json(conn, monkeypatch, tmp_path):
+    """An HTML 404 to something calling /api/ is a parse error at the far end."""
+    r = _client(monkeypatch, tmp_path).get("/api/nope")
+    assert r.status_code == 404
+    body = r.get_json()
+    assert body["error"] == "no such route"
+    assert "/api/markets" in body["routes"]
+
+
+def test_the_404_escapes_what_it_echoes(conn, monkeypatch, tmp_path):
+    """The page prints nothing from the URL, and must keep not doing so."""
+    r = _client(monkeypatch, tmp_path).get("/<script>alert(1)</script>")
+    assert r.status_code == 404
+    assert "<script>alert(1)</script>" not in r.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("path", ["/", "/health", "/api/commodities", "/nope"])
+def test_security_headers_on_every_response(conn, monkeypatch, tmp_path, path):
+    r = _client(monkeypatch, tmp_path).get(path)
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "geolocation=()" in r.headers["Permissions-Policy"]
+    assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_the_policy_has_no_escape_hatch_in_it(conn, monkeypatch, tmp_path):
+    """'unsafe-inline' or 'unsafe-eval' would make the header decorative.
+    It is only strict because the front end has no inline script or style,
+    so this fails the moment somebody adds one and loosens the policy."""
+    csp = _client(monkeypatch, tmp_path).get("/").headers["Content-Security-Policy"]
+    assert "unsafe-inline" not in csp
+    assert "unsafe-eval" not in csp
+    assert "object-src 'none'" in csp
+
+
+def test_the_page_carries_no_inline_script_or_style():
+    """The other half of the policy above: if this stops being true the
+    header starts blocking the real page rather than an attacker's."""
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    body = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+    assert re.search(r"<script(?![^>]*\ssrc=)", body) is None, "inline <script>"
+    assert "<style" not in body, "inline <style>"
+    assert re.search(r"\sstyle=", body) is None, "style= attribute"
 
 
 def test_negative_limit_does_not_dump_the_whole_table(conn, monkeypatch, tmp_path):

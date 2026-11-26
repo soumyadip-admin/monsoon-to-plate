@@ -529,6 +529,24 @@ input[type="range"]::-moz-range-thumb {
   font-size: 0.86rem;
 }
 .err a { color: #ffb4b4; }
+/* The noscript copy is always visible, and cannot say so with a style
+   attribute - see the Content-Security-Policy in app.py. */
+.err-shown { display: block; }
+
+/* The 404 and 500 pages app.py renders. No canvas, no JavaScript, no data:
+   just the same palette so a wrong address still looks like this site. */
+body.plain {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(1200px 600px at 50% -10%, #122034 0%, transparent 70%),
+    #05070c;
+}
+body.plain .shell { max-width: 46ch; text-align: center; }
+body.plain h1 { font-size: clamp(1.8rem, 6vw, 3rem); margin: 0.2em 0 0.4em; }
+body.plain .lede { margin-bottom: 1.6em; }
+body.plain .chip { margin: 0 4px; }
 /* A block rather than a <br>: a line break element gives the screen reader one
    run-on sentence, "...in Dindigul.Failed to fetch". */
 .err-detail { display: block; opacity: 0.7; margin-top: 3px; }

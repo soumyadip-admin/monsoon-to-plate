@@ -4,7 +4,12 @@
 :root {
   --ink: #e8eef6;
   --muted: #8b9ab0;
-  --faint: #5e6b7e;
+  /* Light enough to clear WCAG AA. --faint carries every small label on the
+     page - the stat captions, the field labels, the footer - at 10 to 12px,
+     and at #5e6b7e it sat at 3.6:1 against the panels, under the 4.5:1 that
+     text that size has to reach. Nudged up to 5.0:1, which is the lightest
+     this can be without the labels competing with the readings they caption. */
+  --faint: #748299;
   --rain: #4fc3f7;
   --price: #ffb74d;
   --strong: #5ee6a8;

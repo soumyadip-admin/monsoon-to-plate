@@ -5,9 +5,9 @@ Rain falls on a field. Months later your grocery bill changes. This measures the
 **[Open the live site →](https://monsoon-to-plate.onrender.com)**  — hosted on a free tier, so
 the first load after a quiet spell spends about 50 seconds waking up.
 
-![The page, opened on Kolkata tomatoes: "Rain falls in July. Kolkata's tomatoes cost less in
-February." Lag 7 months, correlation -0.611, 111 months of data, confidence
-strong.](docs/screenshot.jpg)
+![The page as it opens: "Rain falls in July. Patna's sugar (jaggery/gur) costs more in
+August." Lag 1 month, correlation +0.693, 89 months of data, confidence strong, over a dark
+monsoon sky.](docs/screenshot.jpg)
 
 For every Indian market in the UN's food price database, it correlates **rainfall at that
 market's own coordinate** against **the price of each commodity N months later**, and keeps
@@ -32,11 +32,11 @@ nightly job runs, so they do not go stale as the backfill grows.
 <!-- status:start -->
 | Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
 | Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
-| Coordinates cached | 26 of 168 — the rest is a rate-limited backfill, see below |
-| Lag curves | 547 over 27 markets, one per market/commodity pair with ≥ 24 joined months |
+| Coordinates cached | 37 of 168 — the rest is a rate-limited backfill, see below |
+| Lag curves | 773 over 38 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 138 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
+| Tests | 142 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
 | Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -48,7 +48,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 That is the whole thing, from an empty clone to a working site. To grow it past the
-<!-- shipped:start -->26<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+<!-- shipped:start -->37<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
 `.venv/bin/python analysis/lag.py` — see the rate limit below.
 
 `python app.py` also works, but that is Flask's development server. `Procfile` and
@@ -70,7 +70,7 @@ database from scratch.
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
-| Weather | `data/weather-seed.csv.gz`, committed — 19,292 month-rows, 149 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 27,454 month-rows, 212 KB | instant |
 <!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
 | Lag curves | arithmetic over the two tables above | ~8 s |
@@ -108,12 +108,14 @@ reports curves, so a bad artifact cannot damage a database that was already ther
 And a deploy that used the artifact then loads the committed seed over it. `INSERT OR
 IGNORE`, so this can only add; if the seed turns out to hold coordinates the artifact never
 had, the curves are rebuilt over both. In the ordinary case the artifact already contains
-the seed, nothing is added and nothing is rebuilt — two tenths of a second. Measured against
-an artifact deliberately stripped of three coordinates: it came back with 23 coordinates and
-474 curves, the seed put the missing 2,226 rows back, and the deploy served the full 26 and
-547 — in 3.9 s rather than the 22 s a rebuild would have taken. Without that step the site
-would simply have come up three markets short, and come up perfectly happily. The nightly
-job does the same thing for the same reason, before it re-exports the seed.
+the seed, nothing is added and nothing is rebuilt — two tenths of a second.
+
+Measured at a point when the repository held 26 coordinates: an artifact deliberately
+stripped of three of them came back with 23 coordinates and 474 curves, the seed put the
+missing 2,226 rows back, and the deploy served the full 26 and 547 — in 3.9 s rather than
+the 22 s a rebuild would have taken. Without that step the site would have come up three
+markets short, and come up perfectly happily. The nightly job does the same thing for the
+same reason, before it re-exports the seed.
 
 `bootstrap.py` is also safe to re-run: on a database that already has curves it exits in
 0.1 s without touching the network, so a CSS-only redeploy downloads nothing at all.
@@ -216,18 +218,23 @@ Prices are de-trended before correlating, so decades of inflation cannot manufac
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
 <!-- tiers:start -->
-Over the 26 coordinates cached so far, 335 pairs scored `noise`, 159 `weak` and 53 `strong`.
+Over the 37 coordinates cached so far, 481 pairs scored `noise`, 205 `weak` and 87 `strong`.
 <!-- tiers:end -->
 <!-- onions:start -->
-The closest thing here to a real finding is onions. 27 markets have an onion curve and 25 of
-them are **positive**. 14 of those clear the `strong` bar, on separate price series, peaking at
+The closest thing here to a real finding is onions. 38 markets have an onion curve and 36 of
+them are **positive**. 24 of those clear the `strong` bar, on separate price series, peaking at
 lag 1–5:
 
 | Market | Lag | r | Joined months |
 |---|---|---|---|
 | Bhopal | 3 | +0.454 | 122 |
+| Agartala | 5 | +0.446 | 116 |
+| Aizawl | 5 | +0.441 | 93 |
 | Kolkata | 3 | +0.425 | 120 |
+| Guwahati | 4 | +0.424 | 118 |
 | Ernakulam | 4 | +0.419 | 118 |
+| Ranchi | 3 | +0.409 | 120 |
+| Lucknow | 4 | +0.404 | 120 |
 | T.Puram | 4 | +0.403 | 87 |
 | Mumbai | 4 | +0.402 | 279 |
 | Bengaluru | 3 | +0.395 | 120 |
@@ -235,9 +242,14 @@ lag 1–5:
 | Shillong | 4 | +0.384 | 118 |
 | Thiruchirapalli | 1 | +0.368 | 115 |
 | Hyderabad | 3 | +0.367 | 120 |
+| Vijaywada | 3 | +0.363 | 118 |
+| Patna | 4 | +0.363 | 277 |
 | Dindigul | 1 | +0.349 | 118 |
 | Puducherry | 2 | +0.346 | 121 |
 | Chennai | 1 | +0.335 | 282 |
+| Dehradun | 4 | +0.312 | 120 |
+| Ahmedabad | 4 | +0.310 | 120 |
+| Shimla | 3 | +0.305 | 122 |
 | Delhi | 3 | +0.272 | 280 |
 
 2 strong onion curves run the other way: **Bhubaneshwar** (lag 8, r = −0.391), **Port Blair**
@@ -260,8 +272,8 @@ forward together: rainfall this month on the left, the price it lands on `best_l
 later on the right, with the two charts tracking underneath.
 
 <!-- opens:start -->
-It opens on **Kolkata tomatoes, lag 7, r = −0.611 over 111 months**, and which market that is
-gets picked rather than hardcoded.
+It opens on **Patna sugar (jaggery/gur), lag 1, r = +0.693 over 89 months**, and which market
+that is gets picked rather than hardcoded.
 <!-- opens:end -->
 Ranking on the size of `r` alone opened the page on Port Blair — the negative control above,
 the one market in the set where the mechanism cannot work — under a `STRONG` badge. So the
@@ -483,6 +495,18 @@ that fix was itself wrong: a flat 0.5 penalty, against tiers only 1.0 apart and 
 spans exactly 1.0, could drop a `strong` curve below a `weak` one. The test asserting
 "the penalty is a tie-breaker, not a demotion" failed on the first run and the tiers were
 scaled apart.
+
+A fifth pass ran the scheduled job itself — three consecutive nights of it, against a local
+bare repository standing in for GitHub, a directory standing in for the release, and a
+deploy in between each one. Backfilling real coordinates from Open-Meteo each night, the
+loop took the site from 27 markets to 38 and found the one defect that only shows up when
+the job runs twice. `round(-0.04, 1)` is `-0.0`, and `%g` writes that as `-0`; SQLite reads
+it back as plain `0.0`. So exporting the seed, loading that file, and exporting again
+produced two files differing by one character — and a Himalayan December supplies the
+`-0.04`. Harmless to the data, but it meant that every time the Actions cache was evicted
+the job would commit that character and redeploy the site for nothing. Two tests now pin it:
+one that no export contains a negative zero, and one that export → load → export is byte
+identical.
 
 ## Attribution — required, not optional
 

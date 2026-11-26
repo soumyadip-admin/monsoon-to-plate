@@ -37,7 +37,7 @@ nightly job runs, so they do not go stale as the backfill grows.
 | Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
 | Weather | 742 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
 | Coordinates cached | 48 of 168 — the rest is a rate-limited backfill, see below |
-| Lag curves | 773 over 38 markets, one per market/commodity pair with ≥ 24 joined months |
+| Lag curves | 980 over 48 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
 | Tests | 151 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
@@ -74,7 +74,7 @@ database from scratch.
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
-| Weather | `data/weather-seed.csv.gz`, committed — 35,616 month-rows, 212 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 35,616 month-rows, 276 KB | instant |
 <!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
 | Lag curves | arithmetic over the two tables above | ~8 s |
@@ -222,18 +222,20 @@ Prices are de-trended before correlating, so decades of inflation cannot manufac
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
 <!-- tiers:start -->
-Over the 48 coordinates cached so far, 481 pairs scored `noise`, 205 `weak` and 87 `strong`.
+Over the 48 coordinates cached so far, 616 pairs scored `noise`, 255 `weak` and 109 `strong`.
 <!-- tiers:end -->
 <!-- onions:start -->
-The closest thing here to a real finding is onions. 38 markets have an onion curve and 36 of
-them are **positive**. 24 of those clear the `strong` bar, on separate price series, peaking at
+The closest thing here to a real finding is onions. 48 markets have an onion curve and 46 of
+them are **positive**. 30 of those clear the `strong` bar, on separate price series, peaking at
 lag 1–5:
 
 | Market | Lag | r | Joined months |
 |---|---|---|---|
 | Bhopal | 3 | +0.454 | 122 |
+| Siliguri | 4 | +0.452 | 114 |
 | Agartala | 5 | +0.446 | 116 |
 | Aizawl | 5 | +0.441 | 93 |
+| Panaji | 4 | +0.434 | 103 |
 | Kolkata | 3 | +0.425 | 120 |
 | Guwahati | 4 | +0.424 | 118 |
 | Ernakulam | 4 | +0.419 | 118 |
@@ -241,19 +243,23 @@ lag 1–5:
 | Lucknow | 4 | +0.404 | 120 |
 | T.Puram | 4 | +0.403 | 87 |
 | Mumbai | 4 | +0.402 | 279 |
+| Raipur | 4 | +0.401 | 120 |
 | Bengaluru | 3 | +0.395 | 120 |
 | Kozhikode | 5 | +0.387 | 72 |
 | Shillong | 4 | +0.384 | 118 |
+| Indore | 3 | +0.374 | 122 |
 | Thiruchirapalli | 1 | +0.368 | 115 |
 | Hyderabad | 3 | +0.367 | 120 |
 | Vijaywada | 3 | +0.363 | 118 |
 | Patna | 4 | +0.363 | 277 |
 | Dindigul | 1 | +0.349 | 118 |
 | Puducherry | 2 | +0.346 | 121 |
+| Dimapur | 4 | +0.341 | 114 |
 | Chennai | 1 | +0.335 | 282 |
 | Dehradun | 4 | +0.312 | 120 |
 | Ahmedabad | 4 | +0.310 | 120 |
 | Shimla | 3 | +0.305 | 122 |
+| Chandigarh | 4 | +0.301 | 120 |
 | Delhi | 3 | +0.272 | 280 |
 
 2 strong onion curves run the other way: **Bhubaneshwar** (lag 8, r = −0.391), **Port Blair**

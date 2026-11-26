@@ -550,6 +550,10 @@ def test_the_policy_has_no_escape_hatch_in_it(conn, monkeypatch, tmp_path):
     assert "unsafe-inline" not in csp
     assert "unsafe-eval" not in csp
     assert "object-src 'none'" in csp
+    # Framing is allowed from a GitHub Pages portfolio and nowhere else. A
+    # bare `frame-ancestors *`, or the directive going missing, is the slip
+    # this is here to catch.
+    assert "frame-ancestors 'self' https://*.github.io" in csp
 
 
 def test_the_page_carries_no_inline_script_or_style():

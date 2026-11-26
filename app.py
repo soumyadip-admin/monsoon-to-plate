@@ -49,10 +49,15 @@ def _no_database(err):
 # policy can be as tight as it reads. `data:` is there for that favicon alone.
 # No inline script and no inline style, which is why the noscript box carries
 # a class rather than a style attribute.
+# frame-ancestors allows github.io so the live site can be embedded in a
+# GitHub Pages portfolio, which is a thing someone will reasonably want to do
+# with it. Framing is only dangerous where a click can change something, and
+# nothing here is authenticated and no route writes - the whole API is GET
+# over a read-only database. Everything else stays shut.
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
        "script-src 'self'; connect-src 'self'; font-src 'self'; "
-       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-       "form-action 'none'")
+       "object-src 'none'; base-uri 'none'; form-action 'none'; "
+       "frame-ancestors 'self' https://*.github.io")
 
 
 @app.after_request

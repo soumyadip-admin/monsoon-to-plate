@@ -410,6 +410,9 @@ works, but it is also the single most recognisable template on a portfolio site.
   be because the page has no inline script and no inline style — including the noscript
   box, which carries a class instead of a `style=` attribute for exactly that reason. A test
   asserts the policy has no escape hatch, and a second asserts the page still deserves it.
+  `frame-ancestors` allows `*.github.io`, so the live site can be embedded in a GitHub Pages
+  portfolio — framing only matters where a click can change something, and every route here
+  is a GET over a read-only database.
 
 Verified headless in Chrome (puppeteer, SwiftShader) by two harnesses, both in the repo and
 both run against a database rebuilt by `bootstrap.py` from a fresh clone — so what is

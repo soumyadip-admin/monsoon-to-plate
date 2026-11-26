@@ -284,6 +284,14 @@ a maximum — but it has no preference between a positive one and a negative one
 null hypothesis the **sign** is a fair coin even though the size is not, and a sign test is
 the right instrument.
 
+The site renders this table itself, from the database, above the method cards — so the
+result is on the page a visitor actually lands on and not only in the repository:
+
+![The findings section as the site renders it: twenty-one commodities, each with how many of
+its markets agree on direction and the sign-test p. Onions is highlighted, 46 of 48 markets
+up, p = 8e-12, marked "survives". Every other row is printed and none of them
+clears.](docs/what-survives.jpg)
+
 <!-- signs:start -->
 Twenty-one commodities is twenty-one chances to find something, so the bar moves with the number
 of tries: 21 commodities have curves in at least 10 markets, which puts a Bonferroni threshold

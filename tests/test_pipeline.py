@@ -586,6 +586,28 @@ def test_a_database_with_no_curves_drops_the_section_not_the_page(
     assert 'id="finding"' not in body
 
 
+def test_the_findings_route_serves_the_same_numbers_as_the_page(
+        conn, monkeypatch, tmp_path):
+    import app as application
+    _spread(conn, "Onions", 14, 14)
+    _spread(conn, "Rice", 14, 7)
+    monkeypatch.setattr(application, "MIN_MARKETS", 3)
+    body = _client(monkeypatch, tmp_path).get("/api/findings").get_json()
+    assert body["commodities_tested"] == 2
+    assert body["threshold"] == pytest.approx(0.05 / 2)
+    by = {r["commodity"]: r for r in body["results"]}
+    assert by["Onions"]["survives"] is True
+    assert by["Rice"]["survives"] is False
+    assert by["Onions"]["p"] == pytest.approx(lag.sign_test(14, 14))
+    assert "not a significance claim" in body["caveat"]
+
+
+def test_the_findings_route_survives_an_empty_database(conn, monkeypatch,
+                                                       tmp_path):
+    body = _client(monkeypatch, tmp_path).get("/api/findings").get_json()
+    assert body["results"] == [] and body["threshold"] is None
+
+
 def test_the_page_and_the_readme_use_the_same_cutoff():
     """Two copies of the same rule, in app.py and tools/coverage.py. They
     disagreeing would mean the site and the repo claim different things."""

@@ -40,7 +40,7 @@ nightly job runs, so they do not go stale as the backfill grows.
 | Lag curves | 980 over 48 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 168 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
+| Tests | 170 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
 | Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
@@ -492,6 +492,7 @@ GET /                                        the page
 GET /health
 GET /api/markets                             every playable market, best curve first
 GET /api/series/Ernakulam/Onions             rain and price month by month
+GET /api/findings                            the sign-test table, as data
 GET /api/commodities
 GET /api/states
 GET /api/prices?commodity=Onions&state=Kerala&pricetype=Retail&limit=100

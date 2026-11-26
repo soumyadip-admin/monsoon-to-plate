@@ -95,7 +95,8 @@ def _not_found(_err):
                         "routes": ["/api/markets", "/api/series/<market>/<commodity>",
                                    "/api/lag/<commodity>", "/api/prices",
                                    "/api/commodities", "/api/states",
-                                   "/api/weather", "/health"]}), 404
+                                   "/api/findings", "/api/weather",
+                                   "/health"]}), 404
     return Response(_page("404", "No such page",
                           "That address does not exist here. The map of "
                           "rainfall and prices is on the front page."),
@@ -412,6 +413,32 @@ def commodities():
         FROM prices GROUP BY commodity ORDER BY n DESC
     """).fetchall()
     return jsonify([dict(r) for r in rows])
+
+
+@app.get("/api/findings")
+def findings_route():
+    """The sign-test table the page renders, as data.
+
+    Same numbers, same threshold, same function - so anyone who wants to
+    check the claim on the page can fetch the arithmetic behind it rather
+    than taking the rendered table's word for it.
+    """
+    rows = findings(_conn())
+    cutoff = 0.05 / len(rows) if rows else None
+    return jsonify({
+        "method": "two-sided sign test on the direction of each market's "
+                  "strongest curve, Bonferroni-corrected for the number of "
+                  "commodities tested",
+        "min_markets": MIN_MARKETS,
+        "commodities_tested": len(rows),
+        "threshold": cutoff,
+        "caveat": "Neighbouring markets share weather and produce moves "
+                  "between them, so these are not independent trials. The p "
+                  "says the direction is not an artefact of how the lag was "
+                  "chosen; it is not a significance claim.",
+        "results": [dict(r, survives=(cutoff is not None and r["p"] < cutoff))
+                    for r in rows],
+    })
 
 
 @app.get("/api/states")

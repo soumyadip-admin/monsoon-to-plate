@@ -36,14 +36,14 @@ nightly job runs, so they do not go stale as the backfill grows.
 | Lag curves | 547 over 27 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
-| Tests | 111 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
-| Cold deploy | one command, ~20 s of data work, no API key — see [Deploying it](#deploying-it) |
+| Tests | 138 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
+| Cold deploy | one command, half a second or twenty, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python bootstrap.py                    # ~20s: seeded weather + one price download
+.venv/bin/python bootstrap.py                    # downloads 10 MB, or rebuilds in ~20s
 .venv/bin/gunicorn app:app --bind 0.0.0.0:8000   # the page is at /
 ```
 
@@ -56,16 +56,24 @@ That is the whole thing, from an empty clone to a working site. To grow it past 
 
 ## Deploying it
 
-The database is about 70 MB and deliberately not in git, so a fresh checkout has nothing to serve.
-`bootstrap.py` reassembles it from the two things that travel well:
+The database is about 70 MB and deliberately not in git, so a fresh checkout has nothing to
+serve. `bootstrap.py` gets one of two ways, and tries them in this order:
+
+**1. Download the artifact the nightly job publishes.** `.github/publish-db.sh` vacuums the
+finished database, gzips it to about 10 MB and uploads it to a rolling release tag,
+`db-latest`. The asset URL is stable, public, and needs no token to fetch. Measured end to
+end against a local copy of the release: **0.53 s**, against 29.5 s to reassemble the same
+database from scratch.
+
+**2. Reassemble it**, from the two things that travel well on their own:
 
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
 | Weather | `data/weather-seed.csv.gz`, committed — 19,292 month-rows, 149 KB | instant |
 <!-- seed:end -->
-| Prices | one WFP download via HDX, works from any IP, no key | ~25 s |
-| Lag curves | arithmetic over the two tables above | ~10 s |
+| Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
+| Lag curves | arithmetic over the two tables above | ~8 s |
 
 Only the weather is checked in, because only the weather is rate-limited. Prices are a free
 global file and the curves are seconds of maths — committing either would be dead weight.
@@ -74,15 +82,32 @@ global file and the curves are seconds of maths — committing either would be d
 Push to GitHub → Render reads render.yaml → pip install && python bootstrap.py → live
 ```
 
-Nothing to upload by hand, no secret to set. `bootstrap.py` is safe to re-run: on a database
-that already has curves it exits in 0.1 s without touching the network, so a CSS-only redeploy
-does not re-download 25 MB.
+Nothing to upload by hand, no secret to set, and nothing to configure for either route.
+`bootstrap.py` works the artifact's address out from the repository the checkout came from —
+`RENDER_GIT_REPO_SLUG` during a Render build, `GITHUB_REPOSITORY` inside Actions, and
+otherwise `git config remote.origin.url`, which covers everything else including a plain
+local clone. A fork of this repository publishes to, and downloads from, its own releases
+without a line being changed. `MONSOON_DB_URL` overrides the whole calculation if you want
+the database hosted somewhere else entirely.
 
-`MONSOON_DB_URL` makes the build download a prebuilt database instead of reassembling one.
-It is read from the environment but deliberately **not** declared in `render.yaml`, because a
-`sync: false` variable makes Render stop and ask for a value during blueprint creation, and
-the point of that file is that deploying asks for nothing. Add it in the dashboard on the day
-the seed covers all 168 coordinates and the rebuild stops being quick.
+### Route 2 is not a fallback in the apologetic sense
+
+It is the route that runs on the very first deploy, before any Action has had a chance to
+publish anything, and it produces a complete site on its own. The artifact is a cache in
+front of it, and **the committed seed, not the artifact, is the record.** Anything at all
+wrong with the download — a 404 before the first publish, a dead host, a timeout, a
+half-finished transfer, GitHub serving an HTML error page, a corrupt file, or a technically
+valid database with no curves in it — costs one logged line and then the build reassembles
+instead. Every one of those is a test.
+
+Two details that make that safe rather than merely intended. The download lands beside the
+real file and is moved into place only after it opens and reports curves, so a bad artifact
+cannot damage a database that was already there. And the nightly job reloads the committed
+seed over whatever it downloaded before exporting the seed again, because an artifact that
+somehow predated the seed would otherwise shrink it on the way back out.
+
+`bootstrap.py` is also safe to re-run: on a database that already has curves it exits in
+0.1 s without touching the network, so a CSS-only redeploy downloads nothing at all.
 
 The seed loads with `INSERT OR IGNORE`, never `REPLACE` — a running database may hold months
 the committed file predates, and a stale checkout must not overwrite fresher data.
@@ -106,18 +131,32 @@ neither figure tracks how many markets are in the database. The build's peak is 
 is a fixed cost: `lag.build` walks one market/commodity pair at a time and never holds the
 set. The server reads precomputed tables and streams nothing large.
 
+Those are the figures for route 2, the reassembly — the expensive route. Downloading the
+artifact instead streams the response to disk in chunks and never holds the file in memory,
+so it costs a few megabytes on top of the interpreter.
+
 Free services also sleep after 15 minutes idle and take about 50 seconds to wake, which only
 matters on the day you post the link.
 
 ### How coverage grows after launch
 
-The nightly Action backfills a few more coordinates, rebuilds the curves, **re-exports the
-seed and commits it back**. That commit is what makes the new data reach the live site: Render
-redeploys on push, `bootstrap.py` loads the larger seed, and the site has more markets in the
-morning. Without the commit the work would die in an Actions cache.
+The nightly Action backfills a few more coordinates, rebuilds the curves, **publishes the
+database as a release asset, and re-exports the seed and commits it back**. The commit is what
+makes new data reach the live site: Render redeploys on push, and the deploy downloads the
+asset that was published moments earlier, so the site has more markets in the morning.
+Without the commit the work would die in an Actions cache, which Render cannot read.
+
+Two outputs rather than one, because they do different jobs. The asset makes the deploy
+fast — ten megabytes instead of twenty seconds of reassembly. The commit is what makes it
+*happen*, and it is also the durable copy: release assets can be deleted, a repository's
+history is harder to lose. If every asset vanished tomorrow, every deploy would simply take
+the slow route and nothing would be lost.
 
 The export is byte-deterministic (`mtime=0`, empty filename in the gzip header), so a night
-that adds nothing produces no commit and no pointless redeploy.
+that adds nothing produces no commit and no pointless redeploy. The asset is republished
+either way: an upload nobody needed costs ten megabytes, while an asset that quietly stopped
+being refreshed would have every deploy after it serving stale prices, and that is not the
+kind of thing anyone notices quickly.
 
 ## The rate limit, which is the real constraint
 
@@ -331,12 +370,13 @@ web/og.png             link-preview card, 1200x630
 docs/                  the two screenshots embedded in this README
 tools/coverage.py      rewrites the counts in this README from the database
 tests/test_pipeline.py offline tests, no network
+.github/publish-db.sh  vacuums, gzips and uploads the database as a release asset
 verify/sweep.mjs       headless browser sweep, 60 checks, dev only
 verify/fifteen.mjs     fifteen crops, driest month vs wettest, 255 checks, dev only
 verify/card.mjs        renders verify/card.html to web/og.png, dev only
 verify/shot.mjs        screenshots the page as a visitor meets it, dev only
 verify/gallery.mjs     the set of screenshots worth showing people, dev only
-.github/workflows/     two jobs: monthly prices, nightly weather + seed commit
+.github/workflows/     two jobs: monthly prices, nightly weather; both publish and commit
 Procfile render.yaml   Render deployment
 ```
 
@@ -412,7 +452,9 @@ have started with an empty database, `/health` would have returned 503, Render w
 marked the service unhealthy, and the link on the portfolio would have been dead. Fixed by
 `bootstrap.py` plus the committed weather seed, with nine tests covering it — including one
 that asserts a warm database never reaches the network, and one that asserts an unbuildable
-database exits non-zero instead of quietly serving an empty site.
+database exits non-zero instead of quietly serving an empty site. The other half of that
+problem — the finished database being trapped in a cache only CI can read — is closed by
+`.github/publish-db.sh`, which puts it on a release the deploy can simply fetch.
 
 A fourth pass went crop by crop rather than page by page — `verify/fifteen.mjs`, fifteen
 chosen pairs from the wettest market to the driest — and found three more. The headline and

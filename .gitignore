@@ -3,6 +3,8 @@
 data/*.db
 data/*.db-journal
 data/*.db-wal
+data/*.db.part*
+monsoon.db.gz
 
 .venv/
 __pycache__/

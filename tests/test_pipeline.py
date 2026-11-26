@@ -1,6 +1,10 @@
 """Offline tests. No network: fixtures stand in for HDX and Open-Meteo."""
+import gzip
+import io
 import json
 import sys
+import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -851,6 +855,7 @@ def test_bootstrap_leaves_an_already_built_database_alone(conn, monkeypatch,
     a 25 MB download."""
     import bootstrap
     monkeypatch.setattr(bootstrap.db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(bootstrap, "artifact_url", _no_artifact)
     _market(conn, "Ernakulam", "Kerala", 9.98, 76.28, "Onions")
 
     def explode(*a, **k):
@@ -868,12 +873,264 @@ def test_bootstrap_fails_loudly_rather_than_serving_an_empty_site(
     site live that answers every route with an empty list."""
     import bootstrap
     monkeypatch.setattr(bootstrap.db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(bootstrap, "artifact_url", _no_artifact)
     monkeypatch.setattr(bootstrap.seed, "load", lambda *a, **k: 0)
     monkeypatch.setattr(bootstrap.wfp, "resolve",
                         lambda: ("http://example.invalid/x.csv", "rel"))
     monkeypatch.setattr(bootstrap.wfp, "fetch", lambda url: iter(()))
     monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
     assert bootstrap.main() == 1
+
+
+# --- the prebuilt database the nightly job publishes -----------------------
+# A deploy would rather download eleven megabytes than reassemble seventy, but
+# only if every way that download can go wrong ends with the build rebuilding
+# from the seed instead of putting up an empty site. These are those ways.
+
+def _no_artifact():
+    """Stand-in for artifact_url in tests that must not reach the network.
+
+    Needed because GITHUB_REPOSITORY is set while these very tests run in CI,
+    so the real function would resolve to a real URL and try it.
+    """
+    return None
+
+
+def _serve(monkeypatch, payload):
+    """Make the next urlopen return `payload`, or raise it if it is an error."""
+    import bootstrap
+
+    def fake(req, timeout=None):
+        if isinstance(payload, Exception):
+            raise payload
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+
+
+def _built_db(tmp_path, name="source.db"):
+    """A small but genuinely servable database, as bytes."""
+    path = tmp_path / name
+    c = db.connect(path)
+    c.execute("INSERT INTO lags VALUES "
+              "('Ernakulam','Onions','Kerala',9.98,76.28,4,0.42,118,'[]',"
+              "'strong','Retail','KG')")
+    c.commit()
+    c.close()
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("remote,expected", [
+    ("https://github.com/soumyadip-admin/monsoon-to-plate.git", "soumyadip-admin/monsoon-to-plate"),
+    ("https://github.com/soumyadip-admin/monsoon-to-plate", "soumyadip-admin/monsoon-to-plate"),
+    ("git@github.com:soumyadip-admin/monsoon-to-plate.git", "soumyadip-admin/monsoon-to-plate"),
+    ("ssh://git@github.com/owner/repo.git", "owner/repo"),
+])
+def test_repo_slug_reads_a_remote(monkeypatch, remote, expected):
+    import bootstrap
+    for var in ("MONSOON_DB_REPO", "RENDER_GIT_REPO_SLUG", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(bootstrap.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(stdout=remote))
+    assert bootstrap.repo_slug() == expected
+
+
+def test_repo_slug_prefers_the_platform_variable(monkeypatch):
+    """Render sets this during the build, and it is right even when the
+    checkout has no remote at all."""
+    import bootstrap
+    monkeypatch.delenv("MONSOON_DB_REPO", raising=False)
+    monkeypatch.setenv("RENDER_GIT_REPO_SLUG", "owner/repo")
+    monkeypatch.setattr(bootstrap.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(stdout=""))
+    assert bootstrap.repo_slug() == "owner/repo"
+
+
+def test_repo_slug_is_none_when_there_is_nothing_to_go_on(monkeypatch):
+    import bootstrap
+    for var in ("MONSOON_DB_REPO", "RENDER_GIT_REPO_SLUG", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(bootstrap.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(stdout=""))
+    assert bootstrap.repo_slug() is None
+
+
+def test_artifact_url_points_at_the_rolling_release(monkeypatch):
+    import bootstrap
+    monkeypatch.delenv("MONSOON_DB_URL", raising=False)
+    monkeypatch.setenv("RENDER_GIT_REPO_SLUG", "owner/repo")
+    assert bootstrap.artifact_url() == (
+        "https://github.com/owner/repo/releases/download/db-latest/monsoon.db.gz")
+
+
+def test_an_explicit_url_wins(monkeypatch):
+    import bootstrap
+    monkeypatch.setenv("RENDER_GIT_REPO_SLUG", "owner/repo")
+    monkeypatch.setenv("MONSOON_DB_URL", "https://example.com/mine.db")
+    assert bootstrap.artifact_url() == "https://example.com/mine.db"
+
+
+def test_servable_accepts_a_real_database(tmp_path):
+    import bootstrap
+    path = tmp_path / "x.db"
+    path.write_bytes(_built_db(tmp_path))
+    assert bootstrap.servable(path) is True
+
+
+@pytest.mark.parametrize("name,blob", [
+    ("missing", None),
+    ("empty", b""),
+    ("a 404 page", b"<!DOCTYPE html><title>Not Found</title>"),
+    ("a truncated transfer", b"SQLite format 3\x00" + b"\x00" * 40),
+])
+def test_servable_rejects_everything_else(tmp_path, name, blob):
+    import bootstrap
+    path = tmp_path / "x.db"
+    if blob is not None:
+        path.write_bytes(blob)
+    assert bootstrap.servable(path) is False, name
+
+
+def test_servable_rejects_a_database_with_no_curves(tmp_path):
+    """Schema and no rows is what an interrupted first build leaves behind,
+    and it would serve a site where every route returns an empty list."""
+    import bootstrap
+    path = tmp_path / "empty.db"
+    db.connect(path).close()
+    assert bootstrap.servable(path) is False
+
+
+def test_download_unpacks_a_gzipped_artifact(tmp_path, monkeypatch):
+    import bootstrap
+    raw = _built_db(tmp_path)
+    _serve(monkeypatch, gzip.compress(raw))
+    dest = tmp_path / "out.db"
+    assert bootstrap.download_prebuilt("https://example.com/db.gz", dest) is True
+    assert dest.read_bytes() == raw
+
+
+def test_download_accepts_an_uncompressed_artifact(tmp_path, monkeypatch):
+    import bootstrap
+    raw = _built_db(tmp_path)
+    _serve(monkeypatch, raw)
+    dest = tmp_path / "out.db"
+    assert bootstrap.download_prebuilt("https://example.com/db", dest) is True
+    assert dest.read_bytes() == raw
+
+
+@pytest.mark.parametrize("name,payload", [
+    ("a 404", urllib.error.HTTPError("u", 404, "Not Found", {}, None)),
+    ("a dead host", urllib.error.URLError("no route to host")),
+    ("a timeout", TimeoutError("timed out")),
+    ("an HTML error page", b"<!DOCTYPE html><title>Not Found</title>"),
+    ("half a file", gzip.compress(b"SQLite format 3\x00" + b"\x00" * 40)),
+])
+def test_a_bad_artifact_is_declined_and_leaves_nothing_behind(
+        tmp_path, monkeypatch, name, payload):
+    import bootstrap
+    _serve(monkeypatch, payload)
+    dest = tmp_path / "out.db"
+    assert bootstrap.download_prebuilt("https://example.com/db.gz", dest) is False, name
+    assert not dest.exists(), f"{name} left a stump where the database goes"
+    assert list(tmp_path.glob("out.db.part*")) == [], f"{name} left a temp file"
+
+
+def test_a_bad_artifact_does_not_overwrite_a_good_database(tmp_path, monkeypatch):
+    """The download happens beside the real file and is moved in at the end,
+    so a failure cannot take out a database that was already there."""
+    import bootstrap
+    raw = _built_db(tmp_path)
+    dest = tmp_path / "out.db"
+    dest.write_bytes(raw)
+    _serve(monkeypatch, urllib.error.HTTPError("u", 500, "Server Error", {}, None))
+    assert bootstrap.download_prebuilt("https://example.com/db.gz", dest) is False
+    assert dest.read_bytes() == raw
+    assert bootstrap.servable(dest) is True
+
+
+def test_bootstrap_uses_the_artifact_and_then_needs_no_network(
+        monkeypatch, tmp_path):
+    """The whole point: a deploy that finds the asset does not go near HDX."""
+    import bootstrap
+    dest = tmp_path / "test.db"
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", dest)
+    monkeypatch.setattr(bootstrap, "artifact_url",
+                        lambda: "https://example.com/db.gz")
+    _serve(monkeypatch, gzip.compress(_built_db(tmp_path)))
+
+    def explode(*a, **k):
+        raise AssertionError("went to HDX despite having the artifact")
+
+    monkeypatch.setattr(bootstrap.wfp, "resolve", explode)
+    monkeypatch.setattr(bootstrap.wfp, "fetch", explode)
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+    assert bootstrap.main() == 0
+    assert bootstrap.servable(dest)
+
+
+def test_bootstrap_rebuilds_from_the_seed_when_the_artifact_is_missing(
+        monkeypatch, tmp_path):
+    """Day one, before the Action has ever run. The site still has to come up."""
+    import bootstrap
+    dest = tmp_path / "test.db"
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", dest)
+    monkeypatch.setattr(bootstrap, "artifact_url",
+                        lambda: "https://example.com/db.gz")
+    _serve(monkeypatch, urllib.error.HTTPError("u", 404, "Not Found", {}, None))
+
+    rebuilt = {}
+    monkeypatch.setattr(bootstrap.seed, "load",
+                        lambda conn, *a, **k: rebuilt.setdefault("seed", True))
+    monkeypatch.setattr(bootstrap.wfp, "resolve",
+                        lambda: ("http://example.invalid/x.csv", "rel"))
+    monkeypatch.setattr(bootstrap.wfp, "fetch",
+                        lambda url: rebuilt.setdefault("prices", True) and iter(()))
+    monkeypatch.setattr(bootstrap.lag, "build", lambda conn, **k: 0)
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+
+    # No curves get built from the empty stand-ins, so it still exits 1 - but
+    # what is being asserted is that it tried the seed route at all.
+    assert bootstrap.main() == 1
+    assert rebuilt == {"seed": True, "prices": True}
+
+
+def test_no_artifact_flag_skips_the_download(monkeypatch, tmp_path):
+    import bootstrap
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(bootstrap, "artifact_url",
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("asked for a URL despite --no-artifact")))
+    monkeypatch.setattr(bootstrap.seed, "load", lambda *a, **k: 0)
+    monkeypatch.setattr(bootstrap.wfp, "resolve",
+                        lambda: ("http://example.invalid/x.csv", "rel"))
+    monkeypatch.setattr(bootstrap.wfp, "fetch", lambda url: iter(()))
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py", "--no-artifact"])
+    assert bootstrap.main() == 1
+
+
+def test_the_publish_script_refuses_an_unservable_database(tmp_path):
+    """The shell script and bootstrap.py check the same two things, so a
+    database that could not be served never reaches the release in the first
+    place. This pins the check they share."""
+    import bootstrap
+    empty = tmp_path / "empty.db"
+    db.connect(empty).close()
+    assert bootstrap.servable(empty) is False
+    script = (ROOT / ".github" / "publish-db.sh").read_text()
+    assert "quick_check" in script
+    assert "refusing to publish" in script
+
+
+def test_the_workflow_publishes_from_both_halves():
+    """Prices and weather both leave a changed database behind, so both have
+    to publish it. Easy to add to one and forget the other."""
+    wf = (ROOT / ".github" / "workflows" / "refresh.yml").read_text()
+    assert wf.count("publish-db.sh") == 2
+    assert wf.count("ingest/seed.py load") == 2
+    # Publishing has to come after the tests, or a broken run ships itself.
+    for half in wf.split("  weather:"):
+        if "publish-db.sh" in half:
+            assert half.index("pytest") < half.index("publish-db.sh")
 
 
 # --- what the page opens on ------------------------------------------------

@@ -18,6 +18,13 @@ name: refresh
 # can clone the repo, it cannot read our cache. Each push also triggers a
 # redeploy, so coverage reaching the site is automatic.
 #
+# Both jobs also publish the finished database as a release asset, which is
+# what the Render build downloads instead of reassembling one. 71 MB of SQLite
+# gzips to about 11 MB - less than the price CSV a rebuild would fetch from
+# HDX - and it arrives with every backfilled coordinate already in it. The
+# asset is a cache, not the record: the committed seed above is the record,
+# and bootstrap.py rebuilds from it whenever the asset is missing or broken.
+#
 # Both jobs end by rebuilding the lag curves, because either input changing
 # invalidates them. They never run at the same time, so they cannot race for
 # the cache.
@@ -66,6 +73,14 @@ jobs:
       - name: Ensure a database exists
         run: python bootstrap.py
 
+      # bootstrap.py may have just pulled last night's release asset rather
+      # than rebuilding, and in principle that asset can be behind the seed
+      # committed here - a hand-edited seed, or a push that landed after the
+      # last publish. Loading is instant and INSERT OR IGNORE never overwrites
+      # fresher rows, so do it rather than reason about which copy is ahead.
+      - name: Make sure the committed seed is in the database
+        run: python ingest/seed.py load
+
       - name: Prices (skips when WFP has published nothing new)
         run: python ingest/wfp.py
 
@@ -74,6 +89,11 @@ jobs:
 
       - name: Test
         run: python -m pytest tests/ -q
+
+      - name: Publish the database for deploys to download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-db.sh
 
       # A new WFP release moves the price count and the date range, both of
       # which the README quotes.
@@ -112,6 +132,11 @@ jobs:
       - name: Ensure a database exists
         run: python bootstrap.py
 
+      # See the note in the prices job: the downloaded asset must never be
+      # allowed to shrink the seed that gets re-exported below.
+      - name: Make sure the committed seed is in the database
+        run: python ingest/seed.py load
+
       - name: Weather (stops cleanly on 429, resumes tomorrow)
         run: python ingest/weather.py ${{ github.event.inputs.coords || 8 }}
 
@@ -120,6 +145,11 @@ jobs:
 
       - name: Test
         run: python -m pytest tests/ -q
+
+      - name: Publish the database for deploys to download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-db.sh
 
       - name: Refresh the committed weather seed
         run: python ingest/seed.py

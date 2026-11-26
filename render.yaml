@@ -3,10 +3,16 @@ services:
     name: monsoon-to-plate
     runtime: python
     plan: free
-    # The database is about 70 MB and is not in git, so the build rebuilds it:
-    # the checked-in weather seed plus one free price download. About 15
-    # seconds of data work on top of pip install. No API key, no secret,
-    # nothing to upload by hand.
+    # The database is about 70 MB and is not in git, so the build has to
+    # produce one. bootstrap.py downloads the 11 MB release asset the nightly
+    # Action publishes, and falls back to reassembling the database from the
+    # checked-in weather seed plus one free price download if that asset is
+    # missing, truncated or corrupt - which is what happens on the very first
+    # deploy, before any Action has run. Either way: no API key, no secret,
+    # nothing to upload by hand, and about twenty seconds at worst.
+    #
+    # The asset URL is worked out from RENDER_GIT_REPO_SLUG, so a fork needs
+    # no configuration here either.
     buildCommand: pip install -r requirements.txt && python bootstrap.py
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60
     healthCheckPath: /health
@@ -14,9 +20,9 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.6
     # MONSOON_DB_URL is deliberately *not* declared here. bootstrap.py reads it
-    # if it is set and downloads a prebuilt database instead of reassembling
-    # one, which is worth doing only once the weather seed covers all 168
-    # coordinates and the rebuild gets slow. Declaring it with `sync: false`
-    # would make Render stop and ask for a value during blueprint creation,
-    # and the whole point of this file is that deploying asks for nothing.
-    # Add it by hand in the dashboard on the day it is needed.
+    # if it is set, and uses it in place of the release asset it would
+    # otherwise work out for itself - for a database hosted somewhere else
+    # entirely. There is nothing to set for the normal case. Declaring it with
+    # `sync: false` would make Render stop and ask for a value during blueprint
+    # creation, and the whole point of this file is that deploying asks for
+    # nothing. Add it by hand in the dashboard if you ever need it.

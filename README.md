@@ -100,11 +100,20 @@ half-finished transfer, GitHub serving an HTML error page, a corrupt file, or a 
 valid database with no curves in it — costs one logged line and then the build reassembles
 instead. Every one of those is a test.
 
-Two details that make that safe rather than merely intended. The download lands beside the
-real file and is moved into place only after it opens and reports curves, so a bad artifact
-cannot damage a database that was already there. And the nightly job reloads the committed
-seed over whatever it downloaded before exporting the seed again, because an artifact that
-somehow predated the seed would otherwise shrink it on the way back out.
+Two details make "the seed is the record" true in code rather than only in this paragraph.
+
+The download lands beside the real file and is moved into place only after it opens and
+reports curves, so a bad artifact cannot damage a database that was already there.
+
+And a deploy that used the artifact then loads the committed seed over it. `INSERT OR
+IGNORE`, so this can only add; if the seed turns out to hold coordinates the artifact never
+had, the curves are rebuilt over both. In the ordinary case the artifact already contains
+the seed, nothing is added and nothing is rebuilt — two tenths of a second. Measured against
+an artifact deliberately stripped of three coordinates: it came back with 23 coordinates and
+474 curves, the seed put the missing 2,226 rows back, and the deploy served the full 26 and
+547 — in 3.9 s rather than the 22 s a rebuild would have taken. Without that step the site
+would simply have come up three markets short, and come up perfectly happily. The nightly
+job does the same thing for the same reason, before it re-exports the seed.
 
 `bootstrap.py` is also safe to re-run: on a database that already has curves it exits in
 0.1 s without touching the network, so a CSS-only redeploy downloads nothing at all.

@@ -181,10 +181,11 @@ def main():
     # Only when there is nothing to serve. `servable` rather than `exists`,
     # because a stray connection creates an empty file and an empty file is
     # not a reason to skip the download.
+    used_artifact = False
     if (refresh or not servable(db.DB_PATH)) and not no_artifact:
         url = artifact_url()
         if url:
-            download_prebuilt(url, db.DB_PATH)
+            used_artifact = download_prebuilt(url, db.DB_PATH)
         else:
             print("no artifact URL could be worked out; building from the seed")
 
@@ -192,6 +193,28 @@ def main():
     have = counts(conn)
     print(f"start: {have['prices']:,} prices, {have['weather']:,} weather, "
           f"{have['lags']:,} curves")
+
+    if used_artifact:
+        # The artifact is a cache and data/weather-seed.csv.gz is the record,
+        # so the record gets the last word. A seed pushed since the last
+        # publish would otherwise lose to the download, and lose silently: the
+        # site would come up fine, just missing the coordinates somebody had
+        # gone to the trouble of committing. INSERT OR IGNORE, so a seed that
+        # is behind cannot undo a download that is ahead - this can only add.
+        # Two tenths of a second when the two agree, which is almost always.
+        before = conn.execute("SELECT COUNT(*) c FROM weather").fetchone()["c"]
+        # Passed rather than left to the default, which binds at import time
+        # and so cannot be pointed anywhere else by a test.
+        seed.load(conn, seed.SEED_PATH, verbose=False)
+        gained = conn.execute(
+            "SELECT COUNT(*) c FROM weather").fetchone()["c"] - before
+        if gained:
+            print(f"the committed seed holds {gained:,} rows the artifact did "
+                  f"not; rebuilding the curves over both")
+            lag.build(conn, verbose=False)
+            have = counts(conn)
+            print(f"now:   {have['prices']:,} prices, {have['weather']:,} "
+                  f"weather, {have['lags']:,} curves")
 
     if have["lags"] and not refresh:
         print("already servable, nothing to do")

@@ -1052,11 +1052,18 @@ def test_bootstrap_uses_the_artifact_and_then_needs_no_network(
         monkeypatch, tmp_path):
     """The whole point: a deploy that finds the asset does not go near HDX."""
     import bootstrap
+    from ingest import seed as seed_mod
     dest = tmp_path / "test.db"
     monkeypatch.setattr(bootstrap.db, "DB_PATH", dest)
     monkeypatch.setattr(bootstrap, "artifact_url",
                         lambda: "https://example.com/db.gz")
     _serve(monkeypatch, gzip.compress(_built_db(tmp_path)))
+    # The real artifact contains the seed, so reconciling the two finds
+    # nothing. Stand in an empty seed rather than let the repository's own
+    # 19,292 rows land in a database that has no prices to pair them with.
+    empty_seed = tmp_path / "seed.csv.gz"
+    seed_mod.export(db.connect(tmp_path / "donor.db"), empty_seed, verbose=False)
+    monkeypatch.setattr(bootstrap.seed, "SEED_PATH", empty_seed)
 
     def explode(*a, **k):
         raise AssertionError("went to HDX despite having the artifact")
@@ -1092,6 +1099,66 @@ def test_bootstrap_rebuilds_from_the_seed_when_the_artifact_is_missing(
     # what is being asserted is that it tried the seed route at all.
     assert bootstrap.main() == 1
     assert rebuilt == {"seed": True, "prices": True}
+
+
+def test_a_seed_newer_than_the_artifact_still_reaches_the_site(
+        monkeypatch, tmp_path):
+    """The artifact is a cache; the committed seed is the record. A seed
+    pushed since the last publish must not lose to the download - it would
+    lose silently, and the site would come up missing coordinates that are
+    sitting in the repository."""
+    import bootstrap
+    from ingest import seed as seed_mod
+
+    dest = tmp_path / "test.db"
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", dest)
+    monkeypatch.setattr(bootstrap, "artifact_url",
+                        lambda: "https://example.com/db.gz")
+    _serve(monkeypatch, gzip.compress(_built_db(tmp_path)))
+
+    # a seed carrying a coordinate the artifact has never heard of
+    seed_path = tmp_path / "seed.csv.gz"
+    donor = db.connect(tmp_path / "donor.db")
+    donor.execute("INSERT INTO weather VALUES (28.67,77.22,'2024-01',5.0,30.0,20.0)")
+    donor.commit()
+    seed_mod.export(donor, seed_path, verbose=False)
+    monkeypatch.setattr(seed_mod, "SEED_PATH", seed_path)
+    monkeypatch.setattr(bootstrap.seed, "SEED_PATH", seed_path)
+
+    rebuilt = {}
+    monkeypatch.setattr(bootstrap.lag, "build",
+                        lambda conn, **k: rebuilt.setdefault("curves", True))
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+    assert bootstrap.main() == 0
+
+    after = db.connect(dest)
+    rows = after.execute("SELECT COUNT(*) c FROM weather").fetchone()["c"]
+    assert rows == 1, "the seed's row never made it into the downloaded database"
+    assert rebuilt == {"curves": True}, "new weather arrived but the curves were not rebuilt"
+
+
+def test_a_seed_the_artifact_already_contains_changes_nothing(
+        monkeypatch, tmp_path):
+    """The usual case, every night: do not rebuild 547 curves for nothing."""
+    import bootstrap
+    from ingest import seed as seed_mod
+
+    dest = tmp_path / "test.db"
+    monkeypatch.setattr(bootstrap.db, "DB_PATH", dest)
+    monkeypatch.setattr(bootstrap, "artifact_url",
+                        lambda: "https://example.com/db.gz")
+    _serve(monkeypatch, gzip.compress(_built_db(tmp_path)))
+
+    empty_seed = tmp_path / "seed.csv.gz"
+    seed_mod.export(db.connect(tmp_path / "donor.db"), empty_seed, verbose=False)
+    monkeypatch.setattr(bootstrap.seed, "SEED_PATH", empty_seed)
+
+    def explode(*a, **k):
+        raise AssertionError("rebuilt the curves when nothing new arrived")
+
+    monkeypatch.setattr(bootstrap.lag, "build", explode)
+    monkeypatch.setattr(sys, "argv", ["bootstrap.py"])
+    assert bootstrap.main() == 0
 
 
 def test_no_artifact_flag_skips_the_download(monkeypatch, tmp_path):

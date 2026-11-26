@@ -471,9 +471,15 @@ def test_sign_test_is_symmetric_and_bounded():
             assert p == pytest.approx(lag.sign_test(n - k, n))
 
 
-def test_the_onion_split_is_the_number_quoted():
-    """46 of 48 is the figure the README leads on, so pin the arithmetic."""
-    assert lag.sign_test(46, 48) == pytest.approx(8.363e-12, rel=1e-3)
+@pytest.mark.parametrize("up,total,p", [
+    (46, 48, 8.363e-12),
+    (56, 58, 1.168e-14),
+])
+def test_a_lopsided_split_at_realistic_sizes(up, total, p):
+    """Worked out independently rather than read off the implementation.
+    These are the shapes the onion result has actually taken as the backfill
+    grew, and the arithmetic has to be right at both."""
+    assert lag.sign_test(up, total) == pytest.approx(p, rel=1e-3)
 
 
 def test_the_readme_table_names_whatever_actually_survives(conn, tmp_path,

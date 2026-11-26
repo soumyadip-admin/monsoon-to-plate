@@ -65,9 +65,10 @@ def sign_test(positive, total):
     """Two-sided p for a split this lopsided if each direction were a coin flip.
 
     Scoring one curve says whether that market's prices move with its rain.
-    Forty-six of forty-eight markets moving the *same* way says something the
-    individual r values cannot, and this is the arithmetic for how surprised
-    to be.
+    Nearly every market moving the *same* way says something the individual r
+    values cannot, and this is the arithmetic for how surprised to be. No
+    count is quoted here on purpose: the backfill moves it every night, and a
+    docstring that goes stale is worse than one that does not try.
 
     The sign is the right thing to test. `curve` picks the lag with the
     largest |r|, which inflates the magnitude of every r it reports - nine
@@ -76,9 +77,9 @@ def sign_test(positive, total):
     size is not.
 
     What this does not buy is independence. Neighbouring markets share
-    weather, and onions move between them by road, so forty-eight markets are
-    not forty-eight experiments. Read a very small p as "this is not an
-    artefact of how the lag was chosen", not as a significance claim.
+    weather, and onions move between them by road, so N markets are not N
+    experiments. Read a very small p as "this is not an artefact of how the
+    lag was chosen", not as a significance claim.
     """
     if total <= 0:
         return 1.0

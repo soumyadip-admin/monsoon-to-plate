@@ -844,6 +844,40 @@ def test_seed_export_is_byte_identical_when_nothing_changed(conn, tmp_path):
     assert a.read_bytes() == b.read_bytes()
 
 
+def test_export_never_writes_negative_zero(conn, tmp_path):
+    """A Himalayan December has tmin around -0.04. It rounds to -0.0, and
+    "%g" writes that as "-0"."""
+    from ingest import seed
+    path = tmp_path / "seed.csv.gz"
+    conn.execute("INSERT INTO weather VALUES (31.1,77.17,'1987-12',1.7,15.3,-0.04)")
+    conn.commit()
+    seed.export(conn, path, verbose=False)
+    body = gzip.open(path, "rt").read()
+    assert "-0" not in body, body
+
+
+def test_export_load_export_is_byte_identical(conn, tmp_path):
+    """The nightly job exports the seed, and a run that started from an evicted
+    cache has loaded that very file first. If the two disagree by so much as a
+    character, the job commits - and redeploys the site - for nothing."""
+    from ingest import seed
+    first, second = tmp_path / "1.csv.gz", tmp_path / "2.csv.gz"
+    conn.executemany("INSERT INTO weather VALUES (?,?,?,?,?,?)", [
+        (31.1, 77.17, "1987-12", 1.7, 15.3, -0.04),     # rounds to negative zero
+        (9.98, 76.28, "2024-01", 100.0, 33.0, 24.0),
+        (28.67, 77.22, "2024-02", 0.0, 25.5, None),     # a plain zero, and a gap
+    ])
+    conn.commit()
+    seed.export(conn, first, verbose=False)
+
+    reloaded = db.connect(tmp_path / "round-trip.db")
+    seed.load(reloaded, first, verbose=False)
+    seed.export(reloaded, second, verbose=False)
+
+    assert first.read_bytes() == second.read_bytes(), (
+        gzip.open(first, "rt").read(), gzip.open(second, "rt").read())
+
+
 def test_missing_seed_is_not_an_error(conn, tmp_path):
     from ingest import seed
     assert seed.load(conn, tmp_path / "absent.csv.gz", verbose=False) == 0

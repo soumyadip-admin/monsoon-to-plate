@@ -28,7 +28,18 @@ HEADER = ["latitude", "longitude", "month", "rain_mm", "tmax_c", "tmin_c"]
 def _cell(v, places):
     # Empty rather than "None": a month with no reading is genuinely unknown,
     # and the loader has to put NULL back, not 0.0.
-    return "" if v is None else f"{round(v, places):g}"
+    if v is None:
+        return ""
+    r = round(v, places)
+    if r == 0:
+        # Collapse negative zero. A Himalayan December has tmin around -0.04,
+        # which rounds to -0.0, and "%g" writes that as "-0". SQLite hands it
+        # back as plain 0.0, so exporting a file and then exporting the
+        # database you loaded it into produced two different files - and the
+        # nightly job would commit that one character every time the Actions
+        # cache was evicted. Found by doing exactly that.
+        r = 0.0
+    return f"{r:g}"
 
 
 def export(conn, path=SEED_PATH, verbose=True):

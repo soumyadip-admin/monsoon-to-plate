@@ -2,6 +2,13 @@
 
 Rain falls on a field. Months later your grocery bill changes. This measures the gap.
 
+**[Open the live site →](https://monsoon-to-plate.onrender.com)**  — hosted on a free tier, so
+the first load after a quiet spell spends about 50 seconds waking up.
+
+![The page, opened on Kolkata tomatoes: "Rain falls in July. Kolkata's tomatoes cost less in
+February." Lag 7 months, correlation -0.611, 111 months of data, confidence
+strong.](docs/screenshot.jpg)
+
 For every Indian market in the UN's food price database, it correlates **rainfall at that
 market's own coordinate** against **the price of each commodity N months later**, and keeps
 the lag where the relationship is strongest.
@@ -13,8 +20,9 @@ infrastructure that answers from anywhere.
 
 ## Status
 
-Working end to end. Verified from a US server on 25 Nov 2026, then audited line by line and
-corrected — see [Audit](#audit).
+Working end to end. Audited line by line and corrected — see [Audit](#audit). Last re-proved
+on 26 Nov 2026 by deleting everything, unpacking a clean clone, and running the build and all
+three harnesses against it from scratch.
 
 The four rows below are rewritten from the database by `tools/coverage.py`, which the
 nightly job runs, so they do not go stale as the backfill grows.
@@ -29,13 +37,13 @@ nightly job runs, so they do not go stale as the backfill grows.
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
 | Tests | 111 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`) |
-| Cold deploy | one command, ~15 s of data work, no API key — see [Deploying it](#deploying-it) |
+| Cold deploy | one command, ~20 s of data work, no API key — see [Deploying it](#deploying-it) |
 
 ## Quick start
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python bootstrap.py                    # ~15s: seeded weather + one price download
+.venv/bin/python bootstrap.py                    # ~20s: seeded weather + one price download
 .venv/bin/gunicorn app:app --bind 0.0.0.0:8000   # the page is at /
 ```
 
@@ -86,11 +94,13 @@ discover after announcing a link. Measured:
 
 | | Peak RSS |
 |---|---|
-| `bootstrap.py`, empty clone to a servable database | **161 MB** |
-| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **112 MB** total |
+| `bootstrap.py`, empty clone to a servable database | **186 MB** worst of four runs |
+| gunicorn, 2 workers × 4 threads, after 40 concurrent `/api/series` | **113 MB** worst of four |
 
-Measured three times from a fresh clone, at 16 coordinates and twice at 26 — 186, 169 and
-161 MB to build, 107, 113 and 112 MB to serve. The spread is the parse, not the coverage:
+Measured four times from a fresh clone, once at 16 coordinates and three times at 26 — 186,
+180, 169 and 161 MB to build, 108, 113, 107 and 112 MB to serve. Both figures above are the
+worst of the four, because the claim being made is that it fits. The spread is the parse,
+rather than the coverage:
 neither figure tracks how many markets are in the database. The build's peak is the
 216,151-row WFP parse, which
 is a fixed cost: `lag.build` walks one market/commodity pair at a time and never holds the
@@ -225,6 +235,15 @@ the slider takes the frame from a hazy brown dry-season horizon to a near-black 
 three layers of streaking rain, drops running down the glass and lightning behind the cloud
 deck. The animation *is* the chart.
 
+![The same market and the same page in two different months. On the left, January 2023 with
+2 mm of rain: a hazy brown dry-season horizon. On the right, August 2020 with 947 mm: a
+near-black overcast with three layers of streaking rain and drops running down the
+glass.](docs/dry-vs-wet.jpg)
+
+Same market, same page, two months apart in the record — 2 mm of rain against 947 mm.
+Nothing about the sky is authored; both frames are the shader reading the ERA5 total for
+the month under the scrubber.
+
 ```
 rainfall (mm) -> wetness -> sky palette, cloud opacity, rain density,
                             droplet count, lightning rate
@@ -309,6 +328,7 @@ web/js/rain.js         the shader background and its two fallbacks
 web/js/charts.js       timeline and lag-curve canvases
 web/js/app.js          state, fetching, scrubbing, playback
 web/og.png             link-preview card, 1200x630
+docs/                  the two screenshots embedded in this README
 tools/coverage.py      rewrites the counts in this README from the database
 tests/test_pipeline.py offline tests, no network
 verify/sweep.mjs       headless browser sweep, 60 checks, dev only

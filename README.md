@@ -37,8 +37,8 @@ nightly job runs, so they do not go stale as the backfill grows.
 <!-- status:start -->
 | Price rows | **216,151** (1994-01 → 2026-10, retail, 170 markets, 32 states, 41 commodities) |
 | Weather | 743 complete months per coordinate, ERA5 via Open-Meteo, from 1965 |
-| Coordinates cached | 119 of 168 — the rest is a rate-limited backfill, see below |
-| Lag curves | 2358 over 118 markets, one per market/commodity pair with ≥ 24 joined months |
+| Coordinates cached | 125 of 168 — the rest is a rate-limited backfill, see below |
+| Lag curves | 2435 over 123 markets, one per market/commodity pair with ≥ 24 joined months |
 <!-- status:end -->
 | Front end | one page, no framework, no build step, no dependencies |
 | Tests | 171 offline (`pytest tests/ -q`) + 315 headless browser checks (`verify/`), on three Python versions in CI |
@@ -53,7 +53,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 That is the whole thing, from an empty clone to a working site. To grow it past the
-<!-- shipped:start -->119<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
+<!-- shipped:start -->125<!-- shipped:end --> coordinates that ship in the repo, add `.venv/bin/python ingest/weather.py 8` and then
 `.venv/bin/python analysis/lag.py` — see the rate limit below.
 
 `python app.py` also works, but that is Flask's development server. `Procfile` and
@@ -75,7 +75,7 @@ database from scratch.
 | Piece | Where it comes from | Cost |
 |---|---|---|
 <!-- seed:start -->
-| Weather | `data/weather-seed.csv.gz`, committed — 88,304 month-rows, 682 KB | instant |
+| Weather | `data/weather-seed.csv.gz`, committed — 92,762 month-rows, 716 KB | instant |
 <!-- seed:end -->
 | Prices | one WFP download via HDX, works from any IP, no key | ~20 s |
 | Lag curves | arithmetic over the two tables above | ~8 s |
@@ -223,10 +223,10 @@ Prices are de-trended before correlating, so decades of inflation cannot manufac
 correlation. This still does not demonstrate causation, and the UI should not claim it does.
 
 <!-- tiers:start -->
-Over the 119 coordinates cached so far, 1413 pairs scored `noise`, 785 `weak` and 160 `strong`.
+Over the 125 coordinates cached so far, 1451 pairs scored `noise`, 824 `weak` and 160 `strong`.
 <!-- tiers:end -->
 <!-- onions:start -->
-The closest thing here to a real finding is onions. 116 markets have an onion curve and 110 of
+The closest thing here to a real finding is onions. 120 markets have an onion curve and 114 of
 them are **positive**. 45 of those clear the `strong` bar, on separate price series, peaking at
 lag 1–5:
 
@@ -314,31 +314,32 @@ at 0.05 / 21 = 2.4e-03.
 
 | Commodity | Markets | Same direction | p | |
 |---|---:|---:|---:|---|
-| Onions | 116 | 110 up | 7.5e-26 | **survives** |
-| Milk (pasteurized) | 112 | 82 down | 9.3e-07 | **survives** |
-| Lentils (urad) | 116 | 80 down | 5.4e-05 | **survives** |
-| Salt (iodised) | 115 | 79 down | 7.5e-05 | **survives** |
-| Oil (mustard) | 115 | 73 up | 4.9e-03 |  |
-| Lentils (moong) | 116 | 73 down | 6.8e-03 |  |
-| Rice | 118 | 72 down | 2.1e-02 |  |
-| Lentils | 116 | 70 down | 3.2e-02 |  |
-| Wheat flour | 117 | 70 down | 4.2e-02 |  |
-| Potatoes | 116 | 69 up | 5.1e-02 |  |
-| Wheat | 107 | 63 up | 8.1e-02 |  |
-| Oil (palm) | 100 | 58 up | 1.3e-01 |  |
-| Tomatoes | 115 | 64 up | 2.6e-01 |  |
-| Sugar | 116 | 64 up | 3.1e-01 |  |
-| Oil (soybean) | 92 | 51 down | 3.5e-01 |  |
-| Sugar (jaggery/gur) | 114 | 61 down | 5.1e-01 |  |
-| Tea (black) | 112 | 58 down | 7.8e-01 |  |
-| Oil (groundnut) | 95 | 49 up | 8.4e-01 |  |
-| Oil (sunflower) | 109 | 56 up | 8.5e-01 |  |
-| Ghee (vanaspati) | 113 | 58 up | 8.5e-01 |  |
-| Lentils (masur) | 117 | 60 up | 8.5e-01 |  |
+| Onions | 120 | 114 up | 5.8e-27 | **survives** |
+| Milk (pasteurized) | 115 | 84 down | 8.0e-07 | **survives** |
+| Lentils (urad) | 120 | 83 down | 3.2e-05 | **survives** |
+| Salt (iodised) | 119 | 82 down | 4.5e-05 | **survives** |
+| Oil (mustard) | 119 | 77 up | 1.7e-03 | **survives** |
+| Lentils (moong) | 120 | 76 down | 4.5e-03 |  |
+| Lentils | 120 | 74 down | 1.3e-02 |  |
+| Potatoes | 120 | 73 up | 2.2e-02 |  |
+| Rice | 123 | 74 down | 3.0e-02 |  |
+| Wheat flour | 121 | 72 down | 4.5e-02 |  |
+| Wheat | 110 | 64 up | 1.0e-01 |  |
+| Oil (palm) | 104 | 60 up | 1.4e-01 |  |
+| Sugar | 120 | 68 up | 1.7e-01 |  |
+| Tomatoes | 119 | 66 up | 2.7e-01 |  |
+| Sugar (jaggery/gur) | 118 | 64 down | 4.1e-01 |  |
+| Oil (soybean) | 95 | 52 down | 4.1e-01 |  |
+| Oil (sunflower) | 112 | 59 up | 6.4e-01 |  |
+| Tea (black) | 115 | 60 down | 7.1e-01 |  |
+| Lentils (masur) | 121 | 63 up | 7.2e-01 |  |
+| Oil (groundnut) | 96 | 50 up | 7.6e-01 |  |
+| Ghee (vanaspati) | 117 | 60 up | 8.5e-01 |  |
 
-One clears it: **Onions** (p = 8e-26), **Milk (pasteurized)** (p = 9e-07), **Lentils (urad)** (p
-= 5e-05), **Salt (iodised)** (p = 8e-05). Everything else in the list is the coin landing where
-coins land. That is the honest shape of this result — not twenty findings, one.
+One clears it: **Onions** (p = 6e-27), **Milk (pasteurized)** (p = 8e-07), **Lentils (urad)** (p
+= 3e-05), **Salt (iodised)** (p = 5e-05), **Oil (mustard)** (p = 2e-03). Everything else in the
+list is the coin landing where coins land. That is the honest shape of this result — not twenty
+findings, one.
 <!-- signs:end -->
 
 What this does not buy is independence. Neighbouring markets share weather, and onions travel
